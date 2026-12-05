@@ -23,7 +23,7 @@ x-node: &node
     SCORING_URL: http://scoring-api:3000
     RESULTS_URL: http://results-api:3000
     SIMULATORS_URL: http://simulators:4000
-    PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3002}
+    PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080/api/allocation}
     CHAOS_ENABLED: "1"
   depends_on: &deps
     postgres: { condition: service_healthy }
@@ -114,6 +114,13 @@ services:
     command: ["npx", "tsx", "src/services/results/worker.ts"]
     environment: { <<: *env, SERVICE_NAME: results-worker }
     depends_on: { <<: *deps, results-api: { condition: service_healthy } }
+
+  # Public edge: React UI + /api/<service>/... routing. The only port a browser needs.
+  web:
+    <<: [*node, *health]
+    command: ["npx", "tsx", "src/web/server.ts"]
+    environment: { <<: *env, SERVICE_NAME: web, PORT: "8080" }
+    ports: ["8080:8080"]
 
   # Test / scenario / load runner. Not started by `up`; use `docker compose run --rm tests ...`
   tests:
