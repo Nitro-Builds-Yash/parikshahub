@@ -591,7 +591,9 @@ export const scenarios: Scenario[] = [
         await waitFor("revision imported", async () => (await one(`select count(*)::int n from results.revisions`)).n === 1, 120_000);
         await setClock(publishAt);
         await waitFor("notifications created", async () => (await one(`select count(*)::int n from notifications.notifications`)).n === n, 120_000, 1000);
-        const first = await one(`select count(*) filter (where channel = 'SMS')::int sms, count(*) filter (where channel = 'WHATSAPP')::int wa from notifications.deliveries`);
+        // Each notification's first channel is its earliest delivery (a fallback adds a second one later).
+        const first = await one(`select count(*) filter (where channel = 'SMS')::int sms, count(*) filter (where channel = 'WHATSAPP')::int wa
+          from (select distinct on (notification_id) notification_id, channel from notifications.deliveries order by notification_id, queued_at, channel) f`);
         log(`deadline scaled to ${deadlineS.toFixed(1)}s -> SMS budget ${budget}; planned ${first.sms} SMS-first, ${first.wa} WhatsApp-first`);
         assert(first.sms <= budget, `SMS-first stays inside what the vendor can send before the deadline (${first.sms} <= ${budget})`);
         assert(first.sms + first.wa === n, "every candidate has exactly one first channel");

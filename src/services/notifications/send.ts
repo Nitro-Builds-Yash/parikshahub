@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { db, textArray } from "../../shared/db.js";
+import { db } from "../../shared/db.js";
 import { now } from "../../shared/clock.js";
 import { config } from "../../shared/config.js";
 import { httpJson } from "../../shared/http.js";
@@ -35,21 +35,24 @@ export async function createNotifications(items: { candidateId: string; kind: st
   let budget = smsBudget(backlog, SMS_PER_SECOND, scaled > 0 ? scaled : NOTIFY_DEADLINE_S);
   for (let i = 0; i < items.length; i += 2000) {
     const chunk = items.slice(i, i + 2000);
+    // One statement: the notification and its first delivery are created together
+    // (a crash cannot leave a notification with no channel). The first `budget`
+    // go SMS-first, the rest WhatsApp-first.
     const ins = await db.execute(sql`
       with x as (select * from jsonb_to_recordset(${JSON.stringify(chunk)}::jsonb) as x("candidateId" text, kind text, ref text, text text)),
       n as (insert into notifications.notifications (candidate_id, kind, ref, text) select "candidateId", kind, ref, text from x
-            on conflict (candidate_id, kind, ref) do nothing returning id)
-      select id from n`);
-    const ids = (ins.rows as any[]).map((r) => r.id as string);
-    const sms = ids.slice(0, budget), wa = ids.slice(budget);
+            on conflict (candidate_id, kind, ref) do nothing returning id, candidate_id),
+      d as (insert into notifications.deliveries (notification_id, channel)
+            select id, case when row_number() over (order by candidate_id) <= ${budget} then 'SMS' else 'WHATSAPP' end from n
+            on conflict do nothing returning notification_id, channel)
+      select notification_id, channel from d`);
+    const rows = ins.rows as any[];
+    const sms = rows.filter((r) => r.channel === "SMS").map((r) => r.notification_id as string);
+    const wa = rows.filter((r) => r.channel === "WHATSAPP").map((r) => r.notification_id as string);
     budget = Math.max(0, budget - sms.length);
-    for (const [channel, list] of [["SMS", sms], ["WHATSAPP", wa]] as const) {
-      if (!list.length) continue;
-      await db.execute(sql`insert into notifications.deliveries (notification_id, channel) select unnest(${textArray(list)})::uuid, ${channel} on conflict do nothing`);
-      const q = channel === "SMS" ? "notify-sms" : "notify-whatsapp", pre = channel === "SMS" ? "sms" : "wa";
+    for (const [q, pre, list] of [["notify-sms", "sms", sms], ["notify-whatsapp", "wa", wa]] as const)
       for (let j = 0; j < list.length; j += 1000)
         await queue(q).addBulk(list.slice(j, j + 1000).map((id) => ({ name: "send", data: { notificationId: id }, opts: { jobId: `${pre}_${id}` } })));
-    }
     if (wa.length) log.info({ sms: sms.length, whatsapp: wa.length }, "SMS budget for the deadline used up; rest go WhatsApp-first");
   }
 }
