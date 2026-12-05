@@ -5,6 +5,7 @@
 // The real topology (one container per service/worker) is docker-compose.yml.
 const set = (k: string, v: string) => (process.env[k] ??= v);
 set("SERVICE_NAME", "allinone");
+set("INTERNAL_HOST", "127.0.0.1");
 set("PORT_REGISTRATION", "3001");
 set("PORT_ALLOCATION", "3002");
 set("PORT_SCORING", "3003");
@@ -31,6 +32,8 @@ set("SCORING_CONCURRENCY", "2");
 const { default: S3rver } = await import("s3rver");
 await new S3rver({ port: 9000, address: "127.0.0.1", silent: true, directory: "/tmp/s3", configureBuckets: [] }).run();
 
+// Public edge first, on $PORT, on all interfaces.
+await import("./web/server.js");
 await import("./simulators/app.js");
 await import("./services/registration/api.js");
 await import("./services/allocation/api.js");
@@ -42,7 +45,6 @@ await import("./services/allocation/worker.js");
 await import("./services/scoring/worker.js");
 await import("./services/results/worker.js");
 await import("./services/notifications/worker.js");
-await import("./web/server.js");
 
 const { log } = await import("./shared/logger.js");
 const { bootstrapDemo } = await import("./demo.js");

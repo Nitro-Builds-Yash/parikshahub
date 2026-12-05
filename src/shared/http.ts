@@ -38,7 +38,10 @@ export class HttpError extends Error {
 export function listen(app: express.Express, name?: string) {
   finish(app);
   const port = Number((name && process.env[`PORT_${name.toUpperCase()}`]) || config.port);
-  app.listen(port, () => log.info({ port, name }, "listening"));
+  // In the single-process demo, internal services listen on loopback only, so
+  // the host's port detection can only ever see the public web port.
+  const host = process.env.INTERNAL_HOST ?? "0.0.0.0";
+  app.listen(port, host, () => log.info({ port, host, name }, "listening"));
 }
 
 // Outbound HTTP that carries the trace ID and has a hard timeout.
