@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci --no-audit --no-fund",
+  "buildCommand": "npm run build:web",
+  "outputDirectory": "web/dist",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://parikshahub-nmvp.onrender.com/api/:path*" },
+    { "source": "/demo-status", "destination": "https://parikshahub-nmvp.onrender.com/demo-status" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}
