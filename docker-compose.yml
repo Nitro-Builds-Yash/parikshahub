@@ -1,0 +1,84 @@
+# One command: docker compose up --build
+# Scale a worker:  docker compose up -d --scale scoring-worker=3
+# Kill one:        docker compose kill allocation-worker
+name: parikshahub
+
+x-node: &node
+  build: .
+  image: parikshahub:local
+  restart: unless-stopped
+  environment: &env
+    DATABASE_URL: postgres://postgres:postgres@postgres:5432/pariksha
+    REDIS_URL: redis://redis:6379
+    S3_ENDPOINT: http://minio:9000
+    S3_ACCESS_KEY: minioadmin
+    S3_SECRET_KEY: minioadmin
+    S3_BUCKET: pariksha
+    JWT_SECRET: ${JWT_SECRET:-dev-only-secret}
+    QR_SECRET: ${QR_SECRET:-dev-only-qr-secret}
+    GATEWAY_URL: http://simulators:4000/gateway
+    GATEWAY_SECRET: ${GATEWAY_SECRET:-dev-gateway-secret}
+    REGISTRATION_URL: http://registration-api:3000
+    ALLOCATION_URL: http://allocation-api:3000
+    SCORING_URL: http://scoring-api:3000
+    RESULTS_URL: http://results-api:3000
+    SIMULATORS_URL: http://simulators:4000
+    PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+  depends_on: &deps
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    minio: { condition: service_healthy }
+
+x-health: &health
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://localhost:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 5s
+    retries: 30
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: pariksha }
+    command: ["postgres", "-c", "max_connections=300"]
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres"], interval: 3s, retries: 30 }
+
+  redis:
+    # AOF on: streams and queues survive a Redis restart.
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports: ["6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 3s, retries: 30 }
+
+  minio:
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment: { MINIO_ROOT_USER: minioadmin, MINIO_ROOT_PASSWORD: minioadmin }
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+    healthcheck: { test: ["CMD", "mc", "ready", "local"], interval: 3s, retries: 30 }
+
+  simulators:
+    <<: [*node, *health]
+    command: ["npx", "tsx", "src/simulators/app.ts"]
+    environment: { <<: *env, SERVICE_NAME: simulators, PORT: "4000" }
+    ports: ["4000:4000"]
+
+  registration-api:
+    <<: [*node, *health]
+    command: ["npx", "tsx", "src/services/registration/api.ts"]
+    environment: { <<: *env, SERVICE_NAME: registration-api, PORT: "3000" }
+    ports: ["3001:3000"]
+
+  registration-worker:
+    <<: *node
+    command: ["npx", "tsx", "src/services/registration/worker.ts"]
+    environment: { <<: *env, SERVICE_NAME: registration-worker }
+    depends_on: { <<: *deps, registration-api: { condition: service_healthy } }
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
