@@ -53,6 +53,37 @@ export const scenarios: Scenario[] = [
     },
   },
   {
+    id: "s03",
+    title: "A centre cancels days before the exam: only its candidates move, cards reissued, old cards invalid",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      await waitForCards(n);
+      const ct = await staff("controller");
+      const centre = (await one(`select s.centre_id, count(*)::int k from allocation.runs r join allocation.assignments a on a.run_id = r.id join allocation.seats s on s.id = a.seat_id
+        where r.status = 'ACTIVE' group by 1 order by 2 desc limit 1`)).centre_id;
+      const before = new Map((await q(`select a.candidate_id, a.seat_id, s.centre_id, s.shift from allocation.runs r join allocation.assignments a on a.run_id = r.id
+        join allocation.seats s on s.id = a.seat_id where r.status = 'ACTIVE'`)).map((r: any) => [r.candidate_id, r]));
+      const affected = [...before.values()].filter((r: any) => r.centre_id === centre).map((r: any) => r.candidate_id);
+      const runId = (await api("POST", `${U.allocation}/admin/centres/${centre}/cancel`, {}, ct)).body.runId;
+      await waitFor("cancellation run active", async () => (await api("GET", `${U.allocation}/admin/allocation/runs/${runId}`, undefined, ct)).body.status === "ACTIVE");
+      const after = new Map((await q(`select a.candidate_id, a.seat_id, s.shift from allocation.runs r join allocation.assignments a on a.run_id = r.id
+        join allocation.seats s on s.id = a.seat_id where r.status = 'ACTIVE'`)).map((r: any) => [r.candidate_id, r]));
+      let unmovedChanged = 0, shiftKept = 0;
+      for (const [cid, b] of before as Map<string, any>) {
+        if (affected.includes(cid)) { if (after.get(cid)?.shift === b.shift) shiftKept++; continue; }
+        if (after.get(cid)?.seat_id !== b.seat_id) unmovedChanged++;
+      }
+      assert(unmovedChanged === 0, `nobody outside ${centre} moved (${unmovedChanged})`);
+      await waitFor("reissued cards ready", async () => (await one(`select count(*)::int n from allocation.admit_cards where version = 2 and status = 'READY'`)).n === affected.filter((c) => after.has(c)).length, 120_000);
+      const old = (await api("GET", `${U.allocation}/verify/${await tokenFor(affected[0], 1)}`)).body;
+      assert(old.valid === false, "old card QR shows invalid");
+      const others = await one(`select count(*)::int n from allocation.admit_cards where version > 1 and not (candidate_id = any($1::text[]))`, [affected]);
+      assert(others.n === 0, "no unaffected candidate got a new card");
+      log(`${affected.length} moved out of ${centre}; ${shiftKept} kept their shift`);
+      return `${affected.length} moved (${shiftKept} same shift), ${before.size - affected.length} untouched, reissued cards v2, old QR invalid. Notifications: not implemented`;
+    },
+  },
+  {
     id: "s04",
     title: "Admit card generation: a worker is killed halfway, run finishes with no gaps or duplicates",
     async run({ seed, n, log }) {
@@ -205,6 +236,26 @@ export const scenarios: Scenario[] = [
       await sim("POST", "/hub/rescan", {});
       await waitFor("rescans read", async () => (await one(`select count(*)::int n from scoring.sheets where status in ('CORRUPT','RECEIVED')`)).n === 0, 60_000);
       return `3 corrupt flagged + alerted, ${st.READ} others read without waiting, 4 queued for people; rescans recovered`;
+    },
+  },
+  {
+    id: "s18",
+    title: "The merit list is deleted and rebuilt from history; it matches the published one exactly",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      await uploadAllSheets(seed);
+      const fin = await publishKeys("FINAL");
+      await waitScored(fin);
+      const ct = await staff("controller");
+      await api("POST", `${U.scoring}/admin/publications`, { publishAt: new Date(Date.now() + 1000).toISOString(), reason: "Final result" }, ct);
+      await waitFor("revision imported", async () => (await one(`select count(*)::int n from results.revisions`)).n === 1, 120_000);
+      const { meritHash, rebuildFromHistory } = await import("../src/services/results/rebuild.js");
+      const before = await meritHash();
+      await q(`delete from results.result_rows`); // "the merit list is deleted"
+      log(`deleted ${before.rows} merit rows`);
+      const after = await rebuildFromHistory();
+      assert(after.hash === before.hash && after.rows === before.rows, "rebuilt merit list identical to published one");
+      return `${after.rows} rows rebuilt from ${after.replayed} event(s); hash ${after.hash.slice(0, 12)} identical`;
     },
   },
 ];
