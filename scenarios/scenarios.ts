@@ -148,6 +148,33 @@ export const scenarios: Scenario[] = [
     },
   },
   {
+    id: "s08",
+    title: "Sheets the machine cannot read go to people; scoring of the rest does not wait; publication does",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      const k = Math.max(5, Math.floor(n * 0.0033)); // ~3,000 of 9 lakh
+      const prov = await publishKeys("PROVISIONAL");
+      await uploadAllSheets(seed, { unreadable: k });
+      await waitFor("readable sheets scored without waiting", async () => (await one(`select count(*)::int n from scoring.marks where key_id = any($1::int[])`, [prov])).n === n - k, 120_000, 500);
+      const ct = await staff("controller");
+      const queue = (await api("GET", `${U.scoring}/admin/review-queue`, undefined, ct)).body;
+      assert(queue.length === k, `${k} sheets in the review queue`);
+      const fin = await publishKeys("FINAL");
+      await waitScored(fin);
+      let ready = (await api("GET", `${U.scoring}/admin/readiness`, undefined, ct)).body;
+      assert(!ready.ready && ready.blockers.some((b: string) => b.includes("NEEDS_REVIEW")), "publication waits for people (normalisation needs every sheet)");
+      for (const sh of queue) {
+        const answers = sh.answers.map((a: any, i: number) => ((sh.unreadable ?? []).includes(i + 1) ? "A" : a));
+        await api("POST", `${U.scoring}/admin/review/${sh.serial}`, { answers }, ct);
+      }
+      await waitScored(fin);
+      ready = (await api("GET", `${U.scoring}/admin/readiness`, undefined, ct)).body;
+      assert(ready.ready, "ready once people have read them");
+      log(`${k} reviewed by people`);
+      return `${n - k} sheets scored straight away; ${k} read by people; publication waited only for them`;
+    },
+  },
+  {
     id: "s09",
     title: "Objections filed and paid (Rs 100/question); upheld ones refunded exactly once",
     async run({ seed, n, log }) {
