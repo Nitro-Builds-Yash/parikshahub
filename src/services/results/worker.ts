@@ -1,4 +1,4 @@
-import { enableChaos } from "../../shared/chaos.js";
+import { enableChaos, holdWhileDown } from "../../shared/chaos.js";
 import { runMigrations } from "../../shared/db.js";
 import { startRelay } from "../../shared/outbox.js";
 import { subscribe } from "../../shared/consumer.js";
@@ -10,6 +10,7 @@ import { announceDue } from "./announce.js";
 import { ensureBucket } from "../../shared/s3.js";
 
 enableChaos();
+await holdWhileDown();
 await runMigrations(SCHEMA);
 await ensureBucket();
 await startClock();

@@ -1,4 +1,4 @@
-import { enableChaos } from "../../shared/chaos.js";
+import { enableChaos, holdWhileDown } from "../../shared/chaos.js";
 import { sql } from "drizzle-orm";
 import { runMigrations } from "../../shared/db.js";
 import { worker } from "../../shared/queue.js";
@@ -11,6 +11,7 @@ import { SCHEMA } from "./schema.js";
 import { readOne, scoreSerials, planRescore, publish, decideObjections } from "./pipeline.js";
 
 enableChaos();
+await holdWhileDown();
 await runMigrations(SCHEMA);
 await ensureBucket();
 await startClock();

@@ -1,4 +1,4 @@
-import { enableChaos } from "../../shared/chaos.js";
+import { enableChaos, holdWhileDown } from "../../shared/chaos.js";
 import { sql } from "drizzle-orm";
 import { db, runMigrations, textArray } from "../../shared/db.js";
 import { worker, queue, enqueue, PRIORITY } from "../../shared/queue.js";
@@ -12,6 +12,7 @@ import { executeRun, planCardRun } from "./runs.js";
 import { generateCard } from "./cards.js";
 
 enableChaos();
+await holdWhileDown();
 await runMigrations(SCHEMA);
 await ensureBucket();
 await startClock();

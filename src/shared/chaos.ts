@@ -22,3 +22,15 @@ export function enableChaos() {
     }
   }, 300).unref();
 }
+
+// A service that was told to stay down does not come back up (listen) until
+// the key is cleared, so its port refuses connections the whole time.
+export async function holdWhileDown() {
+  if (process.env.CHAOS_ENABLED !== "1") return;
+  const key = `chaos:down:${config.service}`;
+  let logged = false;
+  while (await redis().get(key).catch(() => null)) {
+    if (!logged) { log.warn("CHAOS: held down; not starting until the key is cleared"); logged = true; }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
