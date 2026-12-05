@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 const reduced = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // ---- custom cursor: an OMR bubble that fills over anything you can press ----
+const SPOT = ".signin, .ops .stage, .ops .stat, .step-big, .proofs li, .field, .stub, .rings, .switch";
+
 export function BubbleCursor() {
   const ring = useRef<HTMLDivElement>(null);
   const [on, setOn] = useState(false);
@@ -15,6 +17,13 @@ export function BubbleCursor() {
       x = e.clientX; y = e.clientY;
       const t = e.target as HTMLElement;
       ring.current?.classList.toggle("hot", !!t.closest("a, button, input, select, label, [role=tab]"));
+      // spotlight: glass panels light up where the pointer is
+      const card = t.closest?.(SPOT) as HTMLElement | null;
+      if (card) {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty("--mx", `${e.clientX - r.left}px`);
+        card.style.setProperty("--my", `${e.clientY - r.top}px`);
+      }
     };
     const down = () => ring.current?.classList.add("press");
     const up = () => ring.current?.classList.remove("press");
