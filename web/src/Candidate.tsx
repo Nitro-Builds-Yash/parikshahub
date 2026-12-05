@@ -1,0 +1,205 @@
+import { useEffect, useState, useCallback } from "react";
+import { call, inr, when, type Session } from "./api";
+import { Bubble, AnswerSheet } from "./omr";
+
+type Data = { app?: any; card?: any; result?: any; resultStatus?: number; payments?: any[]; messages?: any[]; decisions?: any[] };
+
+export function Candidate({ s }: { s: NonNullable<Session> }) {
+  const id = s.who;
+  const [d, setD] = useState<Data>({});
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+  const load = useCallback(async () => {
+    const [app, card, result, payments, messages, decisions] = await Promise.all([
+      call(`/registration/applicants/${id}`, { token: s.token }),
+      call(`/allocation/candidates/${id}/admit-card`, { token: s.token }),
+      call(`/results/results/${id}`, { token: s.token }),
+      call(`/registration/applicants/${id}/payments`, { token: s.token }),
+      call(`/notifications/candidates/${id}/notifications`, { token: s.token }),
+      call(`/scoring/candidates/${id}/objections`, { token: s.token }),
+    ]);
+    setD({ app: app.body, card: card.body, result: result.body, resultStatus: result.status, payments: Array.isArray(payments.body) ? payments.body : [], messages: Array.isArray(messages.body) ? messages.body : [], decisions: Array.isArray(decisions.body) ? decisions.body : [] });
+  }, [id, s.token]);
+  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
+
+  const fee = d.app?.fee_status;
+  const card = d.card?.status;
+  const published = d.resultStatus === 200;
+  const notified = (d.messages ?? []).some((m) => m.kind === "RESULT" && m.channels.some((c: any) => c.status === "DELIVERED"));
+  const steps = [
+    { label: "Applied", sub: d.app ? when(d.app.applied_at) : "", state: d.app ? "filled" : "empty" },
+    { label: "Exam fee", sub: fee === "WAIVED" ? "Waived" : fee === "PAID" ? "Paid ₹500" : "Not paid yet", state: fee === "PAID" || fee === "WAIVED" ? "filled" : "empty" },
+    { label: "Seat", sub: card && card !== "NOT_ALLOCATED" ? "Allocated" : "Waiting for allocation", state: card && card !== "NOT_ALLOCATED" ? "filled" : "empty" },
+    { label: "Admit card", sub: card === "READY" ? `Version ${d.card.version}` : card === "GENERATING" || card === "QUEUED" ? "Being prepared" : "Not yet", state: card === "READY" ? "filled" : card === "GENERATING" || card === "QUEUED" ? "half" : "empty" },
+    { label: "Result", sub: published ? `Revision ${d.result.revision}` : d.result?.announcedFor ? `Announced for ${when(d.result.announcedFor)}` : "Not published", state: published ? "filled" : "empty" },
+    { label: "Notified", sub: notified ? "Message delivered" : "After publication", state: notified ? "filled" : "empty" },
+  ] as const;
+
+  const pay = async () => {
+    setBusy("fee");
+    const r = await call(`/registration/applicants/${id}/fee/pay`, { method: "POST", token: s.token });
+    setMsg(r.body.status === "PENDING" ? "The bank has not confirmed yet. You will not be charged twice; this page updates on its own." : `Fee ${String(r.body.status).toLowerCase()}.`);
+    setBusy(""); load();
+  };
+
+  return (
+    <>
+      <h1>{d.app?.name ?? "…"}</h1>
+      <p className="muted">Application {id}{d.app ? `. Districts you chose, in order: ${d.app.district_prefs.join(", ")}.` : ""}</p>
+
+      <div className="journey" aria-label="Your progress">
+        {steps.map((st, i) => (
+          <div className="step" key={st.label}>
+            <Bubble state={st.state as any} i={i} title={`${st.label}: ${st.sub}`}>{i + 1}</Bubble>
+            <div className="label">{st.label}</div>
+            <div className="sub">{st.sub}</div>
+          </div>
+        ))}
+      </div>
+      {msg && <p className="change" role="status">{msg}</p>}
+
+      {fee === "UNPAID" && (
+        <section className="field">
+          <div className="cap">Exam fee</div>
+          <p>Pay ₹500 to complete your application. If the bank is slow, pressing the button again is safe: you are only ever charged once.</p>
+          <button className="btn" onClick={pay} disabled={busy === "fee"}>Pay ₹500</button>
+        </section>
+      )}
+
+      <div className="grid2">
+        <section className="field">
+          <div className="cap">Admit card</div>
+          {card === "READY" ? (
+            <>
+              <dl className="facts">
+                <dt>Centre</dt><dd>{d.card.seat?.centre_name} ({d.card.seat?.centre_id})</dd>
+                <dt>District</dt><dd>{d.card.seat?.district}</dd>
+                <dt>Shift</dt><dd>{d.card.seat?.shift}</dd>
+                <dt>Seat</dt><dd>{d.card.seat?.seat_no}{d.card.seat?.ground_floor ? ", ground floor" : ""}</dd>
+                <dt>Version</dt><dd>{d.card.version}{d.card.version > 1 ? " (older versions are no longer valid)" : ""}</dd>
+              </dl>
+              <div className="row" style={{ marginTop: 16 }}>
+                <button className="btn" onClick={async () => {
+                  const r = await fetch(`/api/allocation/candidates/${id}/admit-card/pdf`, { headers: { authorization: `Bearer ${s.token}` } });
+                  if (r.ok) window.open(URL.createObjectURL(await r.blob()));
+                }}>Download admit card</button>
+                <a className="btn ghost" href={`/verify/${d.card.verifyToken}`} target="_blank" rel="noreferrer">Check it like the gate officer</a>
+              </div>
+            </>
+          ) : card === "NOT_ALLOCATED" ? (
+            <p className="muted">Seats have not been allocated yet. You will get a seat in one of your three districts.</p>
+          ) : (
+            <>
+              <p>Your admit card is being prepared. You don't need to do anything; this page updates by itself.</p>
+              {d.card?.progress && (
+                <>
+                  <div className="bar" aria-hidden><i style={{ width: `${(100 * d.card.progress.ready) / Math.max(1, d.card.progress.total)}%` }} /></div>
+                  <p className="note num">{d.card.progress.ready.toLocaleString("en-IN")} of {d.card.progress.total.toLocaleString("en-IN")} cards ready</p>
+                </>
+              )}
+            </>
+          )}
+        </section>
+
+        <section className="field">
+          <div className="cap">Messages to you</div>
+          {(d.messages ?? []).length === 0 ? <p className="muted">Nothing yet. We send one SMS per update; if it doesn't arrive we try WhatsApp.</p> : (
+            <table className="t"><tbody>
+              {d.messages!.map((m, i) => (
+                <tr key={i}><td>{m.text}<div className="note">{when(m.created_at)}</div></td>
+                  <td style={{ whiteSpace: "nowrap" }}>{m.channels.map((c: any) => <div key={c.channel}><span className={`tag ${c.status === "DELIVERED" ? "ok" : "wait"}`}>{c.channel === "SMS" ? "SMS" : "WhatsApp"} {c.status.toLowerCase()}</span></div>)}</td></tr>
+              ))}
+            </tbody></table>
+          )}
+        </section>
+      </div>
+
+      {published ? <Result r={d.result} /> : (
+        <section className="field quiet">
+          <div className="cap">Result</div>
+          <p>{d.result?.announcedFor ? `Results will be published at ${when(d.result.announcedFor)}, for everyone at the same minute.` : "Results have not been announced yet."}</p>
+        </section>
+      )}
+
+      <Objections s={s} payments={d.payments ?? []} decisions={d.decisions ?? []} onDone={load} />
+    </>
+  );
+}
+
+function Result({ r }: { r: any }) {
+  const ch = r.provisionalToFinal;
+  const rev = r.revisions?.at(-1);
+  return (
+    <section className="field">
+      <div className="cap">Your result</div>
+      <div className="score">
+        <div><div className="lbl">Normalised marks</div><div className="big">{Number(r.normalised).toFixed(2)}</div></div>
+        <div><div className="lbl">Merit rank</div><div className="big">{r.rank.toLocaleString("en-IN")}</div></div>
+        <div><div className="lbl">Raw marks</div><div className="big" style={{ fontSize: 40 }}>{r.raw}</div></div>
+      </div>
+      <p className="note" style={{ marginTop: 12 }}>
+        {r.breakdown.correct} correct, {r.breakdown.wrong} wrong, {r.breakdown.blank} left blank{r.breakdown.dropped ? `, ${r.breakdown.dropped} dropped (mark given to everyone)` : ""}. Answer key version {r.lineage.keyVersion}, normalisation version {r.lineage.normVersion}.
+      </p>
+      {r.revisions.length > 1 && (
+        <div className="change">
+          <b>This result was corrected (revision {rev.revision}).</b> {rev.reason}.{" "}
+          {rev.changedFromPreviousRevision && <>Rank {rev.changedFromPreviousRevision.rank[0]} → {rev.changedFromPreviousRevision.rank[1]}, marks {rev.changedFromPreviousRevision.normalised[0]} → {rev.changedFromPreviousRevision.normalised[1]}.</>}
+        </div>
+      )}
+      {ch && ch.changedQuestions.length > 0 && (
+        <div className="change">
+          <b>Why your marks changed after the provisional key:</b> raw {ch.provisionalRaw} → {ch.finalRaw}. The final key changed {ch.changedQuestions.length === 1 ? "question" : "questions"}{" "}
+          {ch.changedQuestions.map((x: any) => x.q).join(", ")}. They are circled in blue below.
+        </div>
+      )}
+      <h3 style={{ marginTop: 24 }}>Your answer sheet, as scored</h3>
+      <AnswerSheet detail={r.answers.detail} before={r.answers.provisionalDetail} />
+      {r.revisions.length > 1 && (
+        <>
+          <h3 style={{ marginTop: 24 }}>Every version of this result</h3>
+          <table className="t"><thead><tr><th>Revision</th><th>Published</th><th>Reason</th><th>Rank</th><th>Marks</th></tr></thead><tbody>
+            {r.revisions.map((v: any) => <tr key={v.revision}><td className="num">{v.revision}</td><td>{when(v.publishedAt)}</td><td>{v.reason}</td><td className="num">{v.rank}</td><td className="num">{v.normalised}</td></tr>)}
+          </tbody></table>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Objections({ s, payments, decisions, onDone }: { s: NonNullable<Session>; payments: any[]; decisions: any[]; onDone: () => void }) {
+  const [shift, setShift] = useState(1);
+  const [q, setQ] = useState(10);
+  const [out, setOut] = useState("");
+  const objs = payments.filter((p) => p.purpose.startsWith("OBJECTION:"));
+  return (
+    <section className="field">
+      <div className="cap">Objections to the answer key</div>
+      <p>Think the provisional key is wrong? Object to a question for ₹100. If experts uphold it, the ₹100 comes back to you automatically, once.</p>
+      <div className="row">
+        <label className="in" style={{ width: 120, margin: 0 }}><span>Shift</span><select value={shift} onChange={(e) => setShift(Number(e.target.value))}>{[1, 2, 3].map((x) => <option key={x}>{x}</option>)}</select></label>
+        <label className="in" style={{ width: 140, margin: 0 }}><span>Question</span><input type="number" min={1} max={150} value={q} onChange={(e) => setQ(Number(e.target.value))} /></label>
+        <button className="btn ghost" style={{ alignSelf: "flex-end" }} onClick={async () => {
+          const r = await call(`/registration/applicants/${s.who}/objections`, { body: { shift, question: q }, token: s.token });
+          setOut(r.status < 300 ? `Objection to shift ${shift}, question ${q}: payment ${String(r.body.status).toLowerCase()}.` : `Could not file: ${r.body.error}`);
+          onDone();
+        }}>Object and pay ₹100</button>
+      </div>
+      {out && <p className="note" role="status" style={{ marginTop: 12 }}>{out}</p>}
+      {objs.length > 0 && (
+        <table className="t" style={{ marginTop: 16 }}><thead><tr><th>Question</th><th>Paid</th><th>Refund</th></tr></thead><tbody>
+          {objs.map((o, i) => {
+            const [, sh, qn] = o.purpose.split(":");
+            return <tr key={i}><td>Shift {sh}, question {qn}</td><td>{o.status === "PAID" ? inr(o.amount_paise) : <span className="tag wait">{o.status.toLowerCase()}</span>}</td>
+              <td>{(() => {
+                const dec = decisions.find((x) => x.shift === Number(sh) && x.question === Number(qn));
+                if (o.refund_status === "DONE") return <span className="tag ok">Upheld, refunded</span>;
+                if (o.refund_status || dec?.status === "UPHELD") return <span className="tag info">Upheld, refund on its way</span>;
+                if (dec?.status === "REJECTED") return <span className="tag bad">Not upheld</span>;
+                return <span className="muted">Waiting for the final key</span>;
+              })()}</td></tr>;
+          })}
+        </tbody></table>
+      )}
+    </section>
+  );
+}

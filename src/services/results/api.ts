@@ -68,7 +68,14 @@ app.get("/results/:candidateId", auth("candidate", "controller"), async (req, re
       ? { provisionalKeyVersion: cur.prevKeyVersion, provisionalRaw: cur.prevRaw, finalKeyVersion: cur.keyVersion, finalRaw: cur.raw, changedQuestions: diff(cur.prevDetail, cur.detail) }
       : null,
     revisions: history,
+    // The candidate's own per-question outcomes (C correct, W wrong, B blank, D dropped, M multiple marks).
+    answers: { detail: cur.detail, provisionalDetail: cur.prevDetail ?? null },
   });
+});
+
+app.get("/admin/stats", auth("controller"), async (_req, res) => {
+  const { rows } = await db.execute(sql`select revision, publish_at, reason, rows, announced_at from results.revisions order by revision`);
+  res.json({ now: now().toISOString(), revisions: rows });
 });
 
 // Merit list for staff / departments, from the latest visible revision.

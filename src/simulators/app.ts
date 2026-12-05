@@ -27,4 +27,17 @@ app.post("/control/clock", async (req, res) => {
   res.json({ now: req.body?.now ?? "real time" });
 });
 
+// Demo control: kill one worker process mid-work (compose restarts it).
+app.post("/control/chaos/kill", async (req, res) => {
+  const { redis } = await import("../shared/redis.js");
+  const svc = String(req.body?.service ?? "");
+  if (!/^(registration|allocation|scoring|results|notifications)-worker$/.test(svc)) return res.status(400).json({ error: "unknown worker" });
+  await redis().set(`chaos:kill:${svc}`, "1", "EX", 30);
+  res.json({ killing: svc, note: process.env.CHAOS_ENABLED === "1" || process.env.SERVICE_NAME !== "allinone" ? "the worker exits within a second and restarts" : "chaos is disabled in the single-process demo" });
+});
+app.get("/control/clock", async (_req, res) => {
+  const { now } = await import("../shared/clock.js");
+  res.json({ now: now().toISOString() });
+});
+
 listen(app, "simulators");

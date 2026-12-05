@@ -21,7 +21,8 @@ app.use("/api/:svc", express.raw({ type: "*/*", limit: "20mb" }), async (req, re
   if (!base) return res.status(404).json({ error: "unknown service" });
   // The payment gateway simulator stands in for an outside company; the public
   // edge must not let browsers talk to it directly.
-  if (req.params.svc === "simulators" && !/^\/(hub|control)\//.test(req.url)) return res.status(404).json({ error: "not exposed" });
+  if (req.params.svc === "simulators" && !/^\/(hub|control|gateway\/control|sms\/control|whatsapp\/control|departments\/control)\//.test(req.url))
+    return res.status(404).json({ error: "not exposed" });
   const traceId = req.header("x-trace-id") ?? newTraceId();
   try {
     const headers: Record<string, string> = { "x-trace-id": traceId };

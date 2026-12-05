@@ -20,7 +20,9 @@ export function parseCardToken(token: string) {
 
 async function renderPdf(c: any, version: number): Promise<Buffer> {
   const photo = await getObject(c.photo_key).catch(() => null);
-  const qr = await QRCode.toBuffer(`${config.urls.public}/verify/${cardToken(c.id, version)}`, { width: 160 });
+  // The QR opens the public check page (web UI), which asks allocation-api.
+  const webBase = process.env.PUBLIC_WEB_URL ?? config.urls.public.replace(/\/api\/allocation\/?$/, "");
+  const qr = await QRCode.toBuffer(`${webBase}/verify/${cardToken(c.id, version)}`, { width: 160 });
   const doc = new PDFDocument({ size: "A4", margin: 50 });
   const chunks: Buffer[] = [];
   doc.on("data", (b) => chunks.push(b));

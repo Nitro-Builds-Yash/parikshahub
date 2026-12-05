@@ -32,10 +32,26 @@ app.put("/hubs/:hub/batches/:batch/sheets/:serial", auth("hub"), express.raw({ t
   res.status(r.duplicate ? 200 : 201).json(r);
 });
 
+app.get("/admin/stats", auth("controller", "expert"), async (_req, res) => {
+  const sheets = (await db.execute(sql`select status, count(*)::int n from scoring.sheets group by 1`)).rows;
+  const keys = (await db.execute(sql`select k.shift, k.version, k.stage, (select count(*)::int from scoring.marks m where m.key_id = k.id) scored from scoring.keys k order by shift, version`)).rows;
+  const objections = (await db.execute(sql`select status, count(*)::int n from scoring.objections group by 1`)).rows;
+  const pubs = (await db.execute(sql`select id, norm_id, publish_at, reason, rows from scoring.publications order by id`)).rows;
+  const batches = (await db.execute(sql`select count(*)::int n from scoring.batches`)).rows[0];
+  res.json({ sheets, keys, objections, publications: pubs, batches });
+});
+
 // --- attendance from centres (scenario 15) ---
 app.post("/centres/:centreId/attendance", auth("hub", "controller"), async (req, res) => {
   const b = z.object({ shift: z.number().int().min(1).max(3), seq: z.number().int().positive(), records: z.array(z.object({ candidateId: z.string(), present: z.boolean() })).max(5000) }).parse(req.body);
   res.json(await recordAttendance(String(req.params.centreId), b.shift, b.seq, b.records));
+});
+
+app.get("/candidates/:id/objections", auth(), async (req, res) => {
+  const id = String(req.params.id);
+  const p = principal(req);
+  if (p.role === "candidate" && p.sub !== id) throw new HttpError(403, "forbidden");
+  res.json((await db.execute(sql`select shift, question, status, filed_at from scoring.objections where applicant_id = ${id} order by filed_at`)).rows);
 });
 
 app.get("/admin/objections", auth("controller", "expert"), async (_req, res) => {

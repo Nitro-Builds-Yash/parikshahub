@@ -9,7 +9,7 @@ import { redis } from "../../shared/redis.js";
 import { enqueue, PRIORITY } from "../../shared/queue.js";
 import { rng, DISTRICTS } from "../../shared/seed.js";
 import { SCHEMA } from "./schema.js";
-import { parseCardToken } from "./cards.js";
+import { parseCardToken, cardToken } from "./cards.js";
 import { activeRun } from "./runs.js";
 
 await runMigrations(SCHEMA);
@@ -95,6 +95,15 @@ app.get("/admin/assignments", auth("controller", "hub"), async (req, res) => {
   res.json(rows);
 });
 
+app.get("/admin/stats", auth("controller"), async (_req, res) => {
+  const c = (await db.execute(sql`select (select count(*)::int from allocation.candidates) candidates, (select count(*)::int from allocation.centres) centres,
+    (select count(*)::int from allocation.centres where status = 'CANCELLED') cancelled_centres, (select count(*)::int from allocation.seats) seats`)).rows[0];
+  const run = (await db.execute(sql`select id, kind, allocated, jsonb_array_length(coalesce(unallocated,'[]')) unallocated, output_hash, activated_at from allocation.runs where status = 'ACTIVE'`)).rows[0] ?? null;
+  const verified = (await db.execute(sql`select status, count(*)::int n from allocation.runs where mode = 'VERIFY' group by 1`)).rows;
+  const cards = (await db.execute(sql`select status, count(*)::int n from allocation.admit_cards group by 1`)).rows;
+  res.json({ ...c, activeRun: run, verifyRuns: verified, cards });
+});
+
 // --- admit cards ---
 // Single-flight: under a burst, one request recomputes the progress figure and
 // everyone else awaits that same promise (no cache stampede on the count).
@@ -126,7 +135,11 @@ app.get("/candidates/:id/admit-card", auth(), async (req, res) => {
     from (select 1) one left join lateral (select * from allocation.admit_cards where candidate_id = ${id} order by version desc limit 1) ac on true`)).rows[0] as any;
   if (!row.seated) return res.json({ status: "NOT_ALLOCATED" });
   const card = row.version ? row : null;
-  if (card?.status === "READY") return res.json({ status: "READY", version: card.version, readyAt: card.ready_at, download: `/candidates/${id}/admit-card/pdf` });
+  if (card?.status === "READY") {
+    const seat = (await db.execute(sql`select s.centre_id, ce.name as centre_name, ce.district, s.shift, s.seat_no, s.ground_floor from allocation.runs r
+      join allocation.assignments a on a.run_id = r.id and a.candidate_id = ${id} join allocation.seats s on s.id = a.seat_id join allocation.centres ce on ce.id = s.centre_id where r.status = 'ACTIVE'`)).rows[0];
+    return res.json({ status: "READY", version: card.version, readyAt: card.ready_at, seat, download: `/candidates/${id}/admit-card/pdf`, verifyToken: cardToken(id, card.version) });
+  }
   res.json({ status: card ? "GENERATING" : "QUEUED", progress: await cardProgress(), message: "Your admit card is being generated. Please check back shortly." });
 });
 

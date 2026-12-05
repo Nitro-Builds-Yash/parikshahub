@@ -161,6 +161,15 @@ app.post("/admin/seed", auth("controller"), async (req, res) => {
   res.json({ created, sampleLogins: sample });
 });
 
+app.get("/admin/stats", auth("controller", "finance"), async (_req, res) => {
+  const a = (await db.execute(sql`select count(*)::int total, count(*) filter (where fee_status = 'PAID')::int paid, count(*) filter (where fee_status = 'WAIVED')::int waived,
+    count(*) filter (where fee_status = 'UNPAID')::int unpaid from registration.applicants`)).rows[0];
+  const o = (await db.execute(sql`select count(*) filter (where status = 'PENDING')::int pending, count(*) filter (where purpose like 'OBJECTION:%' and status = 'PAID')::int objections_paid,
+    coalesce(sum(amount_paise) filter (where status = 'PAID'), 0)::bigint collected_paise from registration.payment_orders`)).rows[0];
+  const r = (await db.execute(sql`select count(*)::int total, count(*) filter (where status = 'DONE')::int done, coalesce(sum(amount_paise) filter (where status = 'DONE'), 0)::bigint refunded_paise from registration.refunds`)).rows[0];
+  res.json({ applicants: a, orders: o, refunds: r });
+});
+
 app.get("/admin/applicants", auth("controller", "finance"), async (req, res) => {
   const limit = Math.min(Number(req.query.limit ?? 100), 1000);
   const { rows } = await db.execute(sql`select id, name, fee_status from registration.applicants order by id limit ${limit}`);
