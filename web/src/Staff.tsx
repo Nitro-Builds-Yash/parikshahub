@@ -89,11 +89,26 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
 
   return (
     <>
-      <h1>Exam control room</h1>
-      <p className="muted">Everything below updates every two seconds from the services themselves. Exam clock: <b className="num">{when(st.clock)}</b></p>
-      <div className="tabs" role="tablist">
-        {(["pipeline", "review", "faults"] as const).map((k) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{k === "pipeline" ? "Pipeline" : k === "review" ? "Review queue" : "Fault switches"}</button>)}
-      </div>
+      <section className="band"><div className="band-in">
+        <div className="eyebrow-free">Exam clock {when(st.clock)}</div>
+        <h1>Exam control room</h1>
+        <p className="lede">Live from the services themselves, every two seconds. Run the exam left to right, or break things on purpose and watch it hold.</p>
+        <div className="stats">
+          {[
+            ["Applicants", r.applicants?.total ?? 0, 1],
+            ["Seated", seated, a.candidates ? seated / a.candidates : 0],
+            ["Admit cards", cardsReady, seated ? cardsReady / seated : 0],
+            ["Sheets scored", sheets("READ"), seated ? sheets("READ") / seated : 0],
+            ["Told by SMS/WhatsApp", nt.notifications?.reached ?? 0, nt.notifications?.total ? nt.notifications.reached / nt.notifications.total : 0],
+          ].map(([l, v, w]) => (
+            <div className="stat" key={l as string}><b>{Number(v).toLocaleString("en-IN")}</b><span>{l}</span><i style={{ ["--w" as any]: `${Math.round(100 * Math.min(1, Number(w)))}%` }} /></div>
+          ))}
+        </div>
+        <div className="tabs" role="tablist">
+          {(["pipeline", "review", "faults"] as const).map((k) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{k === "pipeline" ? "Pipeline" : k === "review" ? "Review queue" : "Fault switches"}</button>)}
+        </div>
+      </div></section>
+      <div className="sheet">
 
       {tab === "pipeline" && (
         <>
@@ -126,6 +141,7 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
       )}
       {tab === "review" && <Review t={t} onDone={load} />}
       {tab === "faults" && <Faults t={t} act={act} />}
+      </div>
     </>
   );
 }

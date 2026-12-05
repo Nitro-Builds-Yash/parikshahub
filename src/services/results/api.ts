@@ -16,7 +16,7 @@ const app = createApp();
 let revCache: { at: number; rows: any[] } = { at: 0, rows: [] };
 async function revisions() {
   if (Date.now() - revCache.at > 1000) {
-    revCache = { at: Date.now(), rows: (await db.execute(sql`select revision, publish_at, reason, norm_version from results.revisions order by revision`)).rows as any[] };
+    revCache = { at: Date.now(), rows: (await db.execute(sql`select revision, publish_at, reason, norm_version, rows from results.revisions order by revision`)).rows as any[] };
   }
   return revCache.rows;
 }
@@ -59,6 +59,7 @@ app.get("/results/:candidateId", auth("candidate", "controller"), async (req, re
     candidateId: id,
     revision: history.at(-1)!.revision,
     rank: cur.rank,
+    outOf: vis.at(-1)!.rows,
     normalised: cur.normalised,
     raw: cur.raw,
     breakdown: { correct: cur.correct, wrong: cur.wrong, blank: cur.blank, dropped: cur.dropped },

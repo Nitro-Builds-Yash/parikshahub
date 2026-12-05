@@ -45,9 +45,15 @@ export function Candidate({ s }: { s: NonNullable<Session> }) {
 
   return (
     <>
-      <h1>{d.app?.name ?? "…"}</h1>
-      <p className="muted">Application {id}{d.app ? `. Districts you chose, in order: ${d.app.district_prefs.join(", ")}.` : ""}</p>
-
+      <section className="band"><div className="band-in">
+      <div className="cand-head">
+        <div>
+          <div className="eyebrow-free">Candidate</div>
+          <h1>{d.app?.name ?? "…"}</h1>
+          <p className="lede">{d.app ? `Districts you chose, in order: ${d.app.district_prefs.join(", ")}.` : ""}</p>
+        </div>
+        <Digits text={id} size="md" label={`Application ${id}`} />
+      </div>
       <div className="journey" aria-label="Your progress">
         {steps.map((st, i) => (
           <div className="step" key={st.label}>
@@ -57,6 +63,8 @@ export function Candidate({ s }: { s: NonNullable<Session> }) {
           </div>
         ))}
       </div>
+      </div></section>
+      <div className="sheet">
       {msg && <p className="change" role="status">{msg}</p>}
 
       {fee === "UNPAID" && (
@@ -90,6 +98,7 @@ export function Candidate({ s }: { s: NonNullable<Session> }) {
           )}
         </section>
 
+      </div>
     </>
   );
 }
@@ -153,7 +162,7 @@ function Result({ r }: { r: any }) {
       <div className="cap">Your result</div>
       <div className="score">
         <div><div className="lbl">Normalised marks</div><Digits text={Number(r.normalised).toFixed(2)} size="xl" /></div>
-        <div><div className="lbl">Merit rank</div><Digits text={String(r.rank)} size="xl" /></div>
+        <div><div className="lbl">Merit rank</div><Digits text={String(r.rank)} size="xl" />{r.outOf ? <div className="rankline">Top {Math.max(0.1, Math.ceil((1000 * r.rank) / r.outOf) / 10)}% of {Number(r.outOf).toLocaleString("en-IN")}</div> : null}</div>
         <div><div className="lbl">Raw marks</div><Digits text={String(r.raw)} size="md" /></div>
       </div>
       <p className="note" style={{ marginTop: 12 }}>

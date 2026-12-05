@@ -1,5 +1,8 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import "@fontsource-variable/bricolage-grotesque/opsz.css";
+import "@fontsource/atkinson-hyperlegible/400.css";
+import "@fontsource/atkinson-hyperlegible/700.css";
 import "./styles.css";
 import { call, type Session } from "./api";
 import { Candidate } from "./Candidate";
@@ -24,32 +27,52 @@ function Login({ onIn }: { onIn: (s: Session) => void }) {
     sessionStorage.setItem("ph", JSON.stringify(s));
     onIn(s);
   };
+  const shown = mode === "candidate" ? (a || demo?.candidate?.id || "APP0000001") : demo?.candidate?.id ?? "APP0000001";
   return (
-    <div className="grid2" style={{ alignItems: "start" }}>
-      <div>
-        <h1>Recruitment examination 2026</h1>
-        <p>One written exam for about 3,200 government posts. Check your fee, seat, admit card and result here. Every candidate sees the result at the same minute.</p>
-        <div className="roll-cap">Your application number, the way the scanner reads it</div>
-        <RollGrid value={mode === "candidate" ? (a || demo?.candidate?.id || "") : demo?.candidate?.id ?? ""} />
-        <p className="note" style={{ marginTop: 12 }}>Type your number and watch the bubbles fill. One bubble per column, darkened fully: that is all the machine needs.</p>
-        {demo?.ready === false && <p className="note">{demo.message ?? "Demo data is being prepared."}</p>}
-      </div>
-      <form className="field" onSubmit={go} style={{ marginTop: 0 }}>
-        <div className="cap">Sign in</div>
-        <div className="tabs" role="tablist" style={{ marginTop: 0, marginBottom: 16 }}>
-          <button type="button" role="tab" aria-selected={mode === "candidate"} onClick={() => setMode("candidate")}>Candidate</button>
-          <button type="button" role="tab" aria-selected={mode === "staff"} onClick={() => setMode("staff")}>Board staff</button>
+    <>
+      <section className="band">
+        <div className="band-in hero">
+          <div>
+            <div className="eyebrow-free">Saptagiri State Recruitment Board, 2026 examination</div>
+            <h1>From application to result.<span className="soft">One sheet at a time.</span></h1>
+            <p className="lede">About 9 lakh candidates, 450 centres, one written exam. Check your fee, seat, admit card and result here. Every candidate sees the result at the same minute.</p>
+            <form className="signin" onSubmit={go} style={{ marginTop: 32, maxWidth: 460 }}>
+              <h2>Sign in</h2>
+              <div className="tabs" role="tablist" style={{ marginTop: 0, marginBottom: 16 }}>
+                <button type="button" role="tab" aria-selected={mode === "candidate"} onClick={() => setMode("candidate")}>Candidate</button>
+                <button type="button" role="tab" aria-selected={mode === "staff"} onClick={() => setMode("staff")}>Board staff</button>
+              </div>
+              <label className="in"><span>{mode === "staff" ? "Username" : "Application number"}</span><input value={a} onChange={(e) => setA(e.target.value)} autoComplete="username" placeholder={mode === "staff" ? "controller" : "APP0000001"} /></label>
+              <label className="in"><span>{mode === "staff" ? "Password" : "Date of birth (YYYY-MM-DD)"}</span><input value={b} onChange={(e) => setB(e.target.value)} type={mode === "staff" ? "password" : "text"} autoComplete={mode === "staff" ? "current-password" : "bday"} placeholder={mode === "staff" ? "" : "1999-03-15"} /></label>
+              {err && <p className="err" role="alert">{err}</p>}
+              <div className="row">
+                <button className="btn" type="submit">Sign in</button>
+                <button type="button" className="btn ghost" onClick={() => { if (mode === "staff") { setA("controller"); setB("controller-demo"); } else if (demo?.candidate) { setA(demo.candidate.id); setB(demo.candidate.dob); } }}>Use the demo {mode === "staff" ? "staff" : "candidate"} login</button>
+              </div>
+              {demo?.ready === false && <p className="note" style={{ marginTop: 12 }}>{demo.message ?? "Demo data is being prepared."}</p>}
+            </form>
+          </div>
+          <div className="paper" aria-hidden>
+            <div className="ptitle"><span>OMR answer sheet</span><span>Shift 1</span></div>
+            <RollGrid value={shown} />
+            <div className="qs">
+              {[["1", "C"], ["2", "A"], ["3", ""], ["4", "D"], ["5", "B"], ["6", "C"]].map(([q, pick]) => (
+                <div className="qline" key={q}><span style={{ width: 14, textAlign: "right" }}>{q}</span>{["A", "B", "C", "D"].map((o) => <span key={o} className={`bubble ${o === pick ? "filled" : ""}`}>{o}</span>)}</div>
+              ))}
+            </div>
+          </div>
         </div>
-        <label className="in"><span>{mode === "staff" ? "Username" : "Application number"}</span><input value={a} onChange={(e) => setA(e.target.value)} autoComplete="username" placeholder={mode === "staff" ? "controller" : "APP0000001"} /></label>
-        <label className="in"><span>{mode === "staff" ? "Password" : "Date of birth (YYYY-MM-DD)"}</span><input value={b} onChange={(e) => setB(e.target.value)} type={mode === "staff" ? "password" : "text"} autoComplete={mode === "staff" ? "current-password" : "bday"} placeholder={mode === "staff" ? "" : "1999-03-15"} /></label>
-        {err && <p className="err" role="alert">{err}</p>}
-        <button className="btn" type="submit">Sign in</button>
-        <p className="note" style={{ marginTop: 16 }}>
-          Demo: candidate {demo?.candidate ? <><b>{demo.candidate.id}</b> / <b>{demo.candidate.dob}</b></> : "from the staff screen"}; staff <b>controller</b> / <b>controller-demo</b>.{" "}
-          <button type="button" className="btn ghost" style={{ padding: "2px 8px", fontSize: 13 }} onClick={() => { if (mode === "staff") { setA("controller"); setB("controller-demo"); } else if (demo?.candidate) { setA(demo.candidate.id); setB(demo.candidate.dob); } }}>Fill in</button>
-        </p>
-      </form>
-    </div>
+      </section>
+      <section className="under">
+        {[
+          ["Charged once", "Pay the fee, press the button again, lose your network mid-payment: you are charged ₹500 once. Extra charges are found and refunded automatically."],
+          ["Your seat stays put", "Seats follow your three district choices. If a centre closes, only its candidates move, and each gets one new admit card and one message."],
+          ["Same minute, everyone", "Results go live for all candidates at the announced minute. If one is ever corrected, you see every version and why it changed."],
+        ].map(([t, d], i) => (
+          <div className="promise" key={t}><h3><span className="bubble filled" style={{ ["--d" as any]: "30px", fontSize: 14 }}>{i + 1}</span>{t}</h3><p>{d}</p></div>
+        ))}
+      </section>
+    </>
   );
 }
 
@@ -65,10 +88,10 @@ function App() {
         <span className="spacer" />
         {s && !verify && <div className="who">{s.role === "candidate" ? `Candidate ${s.who}` : `${s.who} (${s.role})`}<br /><button className="btn ghost" style={{ padding: "2px 8px", fontSize: 13 }} onClick={out}>Sign out</button></div>}
       </header>
-      <main className="sheet">
-        {verify ? <Verify token={decodeURIComponent(verify)} /> : !s ? <Login onIn={setS} /> : s.role === "candidate" ? <Candidate s={s} /> : <Staff s={s} />}
-        <footer className="foot"><span>Saptagiri State Recruitment Board, a fictional board for the Algohire assessment.</span><span>Results publish for everyone at the same minute.</span></footer>
+      <main>
+        {verify ? <div className="sheet"><Verify token={decodeURIComponent(verify)} /></div> : !s ? <Login onIn={setS} /> : s.role === "candidate" ? <Candidate s={s} /> : <Staff s={s} />}
       </main>
+      <footer className="foot" style={{ maxWidth: 1100, margin: "0 auto", padding: "16px 24px 48px" }}><span>Saptagiri State Recruitment Board is fictional, built for the Algohire assessment.</span><span>Results publish for everyone at the same minute.</span></footer>
     </>
   );
 }
