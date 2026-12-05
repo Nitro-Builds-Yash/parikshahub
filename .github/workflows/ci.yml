@@ -1,0 +1,36 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+
+  scenarios:
+    # Fresh clone -> one command -> every scenario with fault injection -> invariants.
+    runs-on: ubuntu-latest
+    needs: unit
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the whole platform
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Run every scenario (seeded) and check invariants
+        run: docker compose run --rm tests npm run scenario -- all --seed 42 --n 1500
+      - name: Result-lookup load test
+        run: docker compose run --rm tests npm run load -- --n 1500 --duration 10
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail=150
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
