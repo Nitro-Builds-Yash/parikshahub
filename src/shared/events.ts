@@ -10,6 +10,10 @@ export type Envelope<T = unknown> = {
   id: string;
   type: string;
   version: number;
+  // Oldest consumer version that can safely read this event. An additive
+  // change (new optional field) keeps minReader at the old version, so old
+  // consumers keep working while new ones roll out (scenario 17).
+  minReader?: number;
   occurredAt: string;
   traceId: string;
   producer: string;
@@ -31,6 +35,20 @@ export const catalogue = {
       appliedAt: z.string(),
       photoKey: z.string(),
       photoVersion: z.number().int(),
+    }),
+    // v2 adds contact details for notifications. Additive: minReader stays 1.
+    2: z.object({
+      applicantId: z.string(),
+      name: z.string(),
+      dob: isoDate,
+      districtPrefs: z.array(z.string()).length(3),
+      needsGroundFloor: z.boolean(),
+      needsScribe: z.boolean(),
+      appliedAt: z.string(),
+      photoKey: z.string(),
+      photoVersion: z.number().int(),
+      phone: z.string().nullable(),
+      email: z.string().nullable(),
     }),
   },
   "applicant.photo_updated": {
@@ -62,6 +80,20 @@ export const catalogue = {
       rows: z.number().int(),
     }),
   },
+  "results.revision_published": {
+    1: z.object({
+      revision: z.number().int(),
+      reason: z.string(),
+      publishAt: z.string(),
+      notifyKey: z.string(), // file in object storage: changed candidates + department lists
+      sha256: z.string(),
+      candidates: z.number().int(),
+      departments: z.number().int(),
+    }),
+  },
+  "objection.decided": {
+    1: z.object({ applicantId: z.string(), orderId: z.string(), shift: z.number().int(), question: z.number().int(), upheld: z.boolean(), keyVersion: z.number().int() }),
+  },
   "alert.raised": {
     1: z.object({ kind: z.string(), message: z.string(), ref: z.string().optional() }),
   },
@@ -70,6 +102,9 @@ export const catalogue = {
 export type EventType = keyof typeof catalogue;
 type Latest<T extends EventType> = (typeof catalogue)[T] extends Record<number, infer S> ? (S extends z.ZodTypeAny ? z.infer<S> : never) : never;
 export type EventData<T extends EventType> = Latest<T>;
+
+// Additive versions declare the oldest reader that can still consume them.
+const minReaders: Partial<Record<EventType, number>> = { "applicant.ready": 1 };
 
 export const latestVersion = (type: EventType) => Math.max(...Object.keys(catalogue[type]).map(Number));
 
@@ -99,11 +134,21 @@ export function makeEnvelope<T extends EventType>(type: T, data: EventData<T>): 
     id: randomUUID(),
     type,
     version,
+    minReader: minReaders[type] ?? version,
     occurredAt: new Date().toISOString(),
     traceId: currentTraceId() ?? randomUUID(),
     producer: config.service,
     data: schema.parse(data) as EventData<T>,
   };
+}
+
+registerUpcaster("applicant.ready", 1, (d) => ({ ...d, phone: null, email: null }));
+
+// What a consumer that understands up to `known` should do with an envelope.
+export function readDecision(env: Pick<Envelope, "version" | "minReader">, known: number): "upcast" | "as-is" | "wait" {
+  if (env.version <= known) return "upcast";
+  if ((env.minReader ?? env.version) <= known) return "as-is"; // newer but compatible: read the fields we know
+  return "wait"; // newer and breaking: leave pending for an upgraded replica
 }
 
 export const streamKey = (type: string) => `ev:${type}`;

@@ -2,6 +2,7 @@ import { createApp, listen } from "../shared/http.js";
 import { setNow, startClock } from "../shared/clock.js";
 import { gatewayRouter } from "./gateway.js";
 import { hubRouter } from "./hub.js";
+import { smsRouter, whatsappRouter, departmentsRouter } from "./messaging.js";
 import { auth } from "../shared/auth.js";
 
 // One process hosting every external-world simulator, each with fault switches.
@@ -13,7 +14,11 @@ const app = createApp();
 app.use("/gateway/control", auth("controller"));
 app.use(["/hub/run", "/hub/resume", "/hub/rescan"], auth("controller", "hub"));
 app.use("/control", auth("controller"));
+app.use(["/sms/control", "/whatsapp/control", "/departments/control"], auth("controller"));
 app.use("/gateway", gatewayRouter);
+app.use("/sms", smsRouter);
+app.use("/whatsapp", whatsappRouter);
+app.use("/departments", departmentsRouter);
 app.use("/hub", hubRouter);
 
 // Shared virtual clock control (brief: "Time is something your system can be told").

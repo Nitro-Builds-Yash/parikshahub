@@ -86,6 +86,8 @@ export async function emitApplicantReady(tx: Tx, a: any) {
     appliedAt: new Date(a.applied_at).toISOString(),
     photoKey: a.photo_key,
     photoVersion: a.photo_version,
+    phone: a.phone,
+    email: a.email,
   });
 }
 

@@ -84,6 +84,7 @@ export const marks = s.table("marks", {
 export const normRuns = s.table("norm_runs", {
   id: serial("id").primaryKey(),
   keyIds: jsonb("key_ids").notNull(), // { "1": keyId, "2": keyId, "3": keyId }
+  params: jsonb("params").notNull().default({}), // normalisation parameters (versioned data, not code)
   stats: jsonb("stats").notNull(),
   candidates: integer("candidates").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

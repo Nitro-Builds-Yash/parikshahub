@@ -29,6 +29,7 @@ export const config = {
     allocation: env("ALLOCATION_URL", "http://localhost:3002"),
     scoring: env("SCORING_URL", "http://localhost:3003"),
     results: env("RESULTS_URL", "http://localhost:3004"),
+    notifications: env("NOTIFICATIONS_URL", "http://localhost:3005"),
     simulators: env("SIMULATORS_URL", "http://localhost:4000"),
     public: env("PUBLIC_URL", "http://localhost:3002"),
   },

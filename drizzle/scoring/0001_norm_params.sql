@@ -1,0 +1,1 @@
+ALTER TABLE "scoring"."norm_runs" ADD COLUMN "params" jsonb DEFAULT '{}'::jsonb NOT NULL;

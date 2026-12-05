@@ -53,14 +53,15 @@ export const sim = async (method: string, path: string, body?: unknown) => api(m
 export const kill = (service: string) => redis.set(`chaos:kill:${service}`, "1");
 export const setClock = (iso: string | null) => sim("POST", "/control/clock", { now: iso });
 
-const QUEUES = ["registration-reconcile", "registration-refunds", "allocation", "admit-cards", "scoring", "dead-letter"];
+const QUEUES = ["registration-reconcile", "registration-refunds", "allocation", "admit-cards", "scoring", "notify-plan", "notify-sms", "notify-whatsapp", "notify-sweep", "dead-letter"];
 
 // Clean slate for a scenario: empty every service schema, queues and streams.
 export async function reset() {
   for (const name of QUEUES) {
     const qq = new Queue(name, { connection: redis });
     await waitFor(`queue ${name} idle`, async () => (await qq.getActiveCount()) === 0, 120_000);
-    await qq.drain(true);
+    await qq.drain(false); // waiting jobs only; keep job schedulers' delayed jobs
+    for (const j of await qq.getDelayed(0, 100_000)) if (!String(j.id).startsWith("repeat:")) await j.remove().catch(() => {});
     await qq.clean(0, 1_000_000, "completed");
     await qq.clean(0, 1_000_000, "failed");
     await qq.close();
@@ -69,10 +70,10 @@ export async function reset() {
   for (const pat of ["res:*", "alloc:*", "chaos:*"]) for (const k of await redis.keys(pat)) await redis.del(k);
   await setClock(null);
   const tables = await q(`select table_schema, table_name from information_schema.tables
-    where table_schema in ('registration','allocation','scoring','results') and table_type = 'BASE TABLE'`);
+    where table_schema in ('registration','allocation','scoring','results','notifications') and table_type = 'BASE TABLE'`);
   await q(`truncate ${tables.map((t) => `${t.table_schema}.${t.table_name}`).join(", ")} restart identity cascade`);
   await q(`alter sequence registration.applicant_no_seq restart with 1`);
-  await sim("POST", "/gateway/control/reset");
+  for (const p of ["/gateway/control/reset", "/sms/control/reset", "/whatsapp/control/reset", "/departments/control/reset"]) await sim("POST", p);
 }
 
 // Baseline world: n fee-waived applicants, centres, an active allocation.

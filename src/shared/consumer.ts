@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { db, type Tx } from "./db.js";
 import { redis, newRedis } from "./redis.js";
 import { log } from "./logger.js";
-import { streamKey, upcast, latestVersion, type Envelope, type EventType } from "./events.js";
+import { streamKey, upcast, latestVersion, readDecision, type Envelope, type EventType } from "./events.js";
 import { withTrace } from "./trace.js";
 
 // A handler runs inside the consumer's DB transaction. It may return an
@@ -32,13 +32,15 @@ export function subscribe(opts: { schema: string; group: string; handlers: Parti
     const raw = JSON.parse(fields[1]) as Envelope;
     const type = raw.type as EventType;
     try {
-      if (raw.version > latestVersion(type)) {
-        // A newer producer. We only act on versions we understand; the message
-        // stays pending (not acked) so an upgraded replica can take it.
-        log.warn({ type, version: raw.version }, "event version newer than this consumer understands");
+      const known = Number(process.env[`EVENT_MAX_VERSION_${type.replace(/\W/g, "_").toUpperCase()}`] ?? latestVersion(type));
+      const decision = readDecision(raw, known);
+      if (decision === "wait") {
+        // A newer, breaking shape. Leave it pending (not acked) so an upgraded
+        // replica of this service, running side by side, takes it.
+        log.warn({ type, version: raw.version, known }, "event version newer than this consumer understands; leaving for an upgraded replica");
         return;
       }
-      const env = upcast(raw);
+      const env = decision === "upcast" ? upcast(raw) : raw;
       await withTrace(env.traceId, async () => {
         const after = await db.transaction(async (tx) => {
           const ins = await tx.execute(

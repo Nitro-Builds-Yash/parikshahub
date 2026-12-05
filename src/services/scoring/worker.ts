@@ -35,7 +35,7 @@ worker(
       case "read": return readOne(job.data.serial);
       case "score": return scoreSerials(job.data.serials, job.data.shift, job.data.keyId);
       case "rescore-plan": return planRescore(job.data.keyId);
-      case "publish": return publish(job.data.publishAt, job.data.reason);
+      case "publish": return publish(job.data.publishAt, job.data.reason, job.data.normalisation ?? {});
       default: throw new Error(`unknown job ${job.name}`);
     }
   },

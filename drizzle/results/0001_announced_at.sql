@@ -1,0 +1,1 @@
+ALTER TABLE "results"."revisions" ADD COLUMN "announced_at" timestamp with time zone;

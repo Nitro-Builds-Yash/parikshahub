@@ -6,11 +6,17 @@ import { startClock } from "../../shared/clock.js";
 import { log } from "../../shared/logger.js";
 import { SCHEMA } from "./schema.js";
 import { importSnapshot } from "./importer.js";
+import { announceDue } from "./announce.js";
+import { ensureBucket } from "../../shared/s3.js";
 
 enableChaos();
 await runMigrations(SCHEMA);
+await ensureBucket();
 await startClock();
 startRelay(SCHEMA);
+
+// Announce revisions at their publication minute (driven by the shared clock).
+setInterval(() => announceDue().catch((e) => log.error({ err: e }, "announce failed")), 1000);
 
 subscribe({
   schema: SCHEMA,

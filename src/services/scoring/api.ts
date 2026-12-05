@@ -61,7 +61,12 @@ app.get("/admin/keys", auth("expert", "controller"), async (_req, res) => {
 // --- publication ---
 app.get("/admin/readiness", auth("controller"), async (_req, res) => res.json(await readiness()));
 app.post("/admin/publications", auth("controller"), async (req, res) => {
-  const b = z.object({ publishAt: z.string().datetime({ offset: true }), reason: z.string().min(3) }).parse(req.body);
+  const b = z.object({
+    publishAt: z.string().datetime({ offset: true }),
+    reason: z.string().min(3),
+    // Fault injection for scenario 14 only (publishes a wrongly normalised result).
+    normalisation: z.object({ faultSkipShifts: z.array(z.number().int()).optional() }).default({}),
+  }).parse(req.body);
   const r = await readiness();
   if (!r.ready) throw new HttpError(409, `not ready to publish: ${r.blockers.join("; ")}`);
   const job = await enqueue("scoring", "publish", b, { jobId: `publish:${Date.now()}` });

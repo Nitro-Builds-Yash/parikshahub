@@ -12,7 +12,7 @@
     "test:live": "vitest run tests/live",
     "scenario": "tsx scenarios/runner.ts",
     "load": "tsx load/results-lookup.ts",
-    "db:generate": "for s in registration allocation scoring results; do drizzle-kit generate --config drizzle/$s.config.ts; done",
+    "db:generate": "for s in registration allocation scoring results notifications; do drizzle-kit generate --config drizzle/$s.config.ts; done",
     "build:web": "vite build --config web/vite.config.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "rebuild:results": "tsx src/services/results/rebuild.ts"

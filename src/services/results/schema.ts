@@ -18,6 +18,9 @@ export const revisions = s.table("revisions", {
   sha256: text("sha256").notNull(),
   rows: integer("rows").notNull(),
   importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
+  // Set once, at the publication minute, when the revision is announced to
+  // candidates and departments (results.revision_published).
+  announcedAt: timestamp("announced_at", { withTimezone: true }),
 });
 
 export const resultRows = s.table("result_rows", {

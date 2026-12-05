@@ -11,6 +11,7 @@ const targets: Record<string, string> = {
   allocation: config.urls.allocation,
   scoring: config.urls.scoring,
   results: config.urls.results,
+  notifications: config.urls.notifications,
   simulators: config.urls.simulators,
 };
 const app = express();

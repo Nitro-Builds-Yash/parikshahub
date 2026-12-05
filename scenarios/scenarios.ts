@@ -79,8 +79,13 @@ export const scenarios: Scenario[] = [
       assert(old.valid === false, "old card QR shows invalid");
       const others = await one(`select count(*)::int n from allocation.admit_cards where version > 1 and not (candidate_id = any($1::text[]))`, [affected]);
       assert(others.n === 0, "no unaffected candidate got a new card");
-      log(`${affected.length} moved out of ${centre}; ${shiftKept} kept their shift`);
-      return `${affected.length} moved (${shiftKept} same shift), ${before.size - affected.length} untouched, reissued cards v2, old QR invalid. Notifications: not implemented`;
+      const moved = affected.filter((c) => after.has(c)).length;
+      await waitFor("moved candidates notified", async () => (await one(`select count(*)::int n from notifications.notifications n where kind = 'ADMIT_CARD'
+        and exists (select 1 from notifications.deliveries d where d.notification_id = n.id and d.status = 'DELIVERED')`)).n === moved, 120_000, 1000);
+      const notified = await one(`select count(*)::int n, count(distinct candidate_id)::int c from notifications.notifications where kind = 'ADMIT_CARD'`);
+      assert(notified.n === moved && notified.c === moved, `each moved candidate notified exactly once (${notified.n}/${moved})`);
+      log(`${affected.length} moved out of ${centre}; ${shiftKept} kept their shift; ${notified.n} notified`);
+      return `${affected.length} moved (${shiftKept} same shift), ${before.size - affected.length} untouched, cards v2, old QR invalid, each moved candidate notified once`;
     },
   },
   {
@@ -218,6 +223,87 @@ export const scenarios: Scenario[] = [
       assert(peek.status === 403, "a candidate cannot read another candidate's result");
       log("results-api serves from its own schema; run `docker compose stop scoring-api scoring-worker` and re-query to see it live");
       return `20/20 hidden at T-2s, 20/20 visible at T; cross-candidate read refused (403)`;
+    },
+  },
+  {
+    id: "s13",
+    title: "9 lakh-style SMS run: 100/s vendor drops 2% silently; unreached candidates get WhatsApp; no duplicates",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      await uploadAllSheets(seed);
+      const fin = await publishKeys("FINAL");
+      await waitScored(fin);
+      const publishAt = new Date(Date.now() + 60_000).toISOString();
+      await api("POST", `${U.scoring}/admin/publications`, { publishAt, reason: "Final result" }, await staff("controller"));
+      await waitFor("revision imported", async () => (await one(`select count(*)::int n from results.revisions`)).n === 1, 120_000);
+      await setClock(publishAt);
+      await waitFor("notifications created", async () => (await one(`select count(*)::int n from notifications.notifications`)).n === n, 120_000, 1000);
+      const t0 = Date.now();
+      await waitFor("half the SMS sent", async () => (await one(`select count(*)::int n from notifications.deliveries where channel = 'SMS' and status <> 'QUEUED'`)).n > n / 2, 120_000, 200);
+      await kill("notifications-worker");
+      log("killed notifications-worker mid-run");
+      await waitFor("every candidate reached", async () => (await one(`select count(*)::int n from notifications.notifications x
+        where not exists (select 1 from notifications.deliveries d where d.notification_id = x.id and d.status = 'DELIVERED')`)).n === 0, 300_000, 1000);
+      const secs = (Date.now() - t0) / 1000;
+      const sms = (await sim("GET", "/sms/control/stats")).body;
+      const wa = (await sim("GET", "/whatsapp/control/stats")).body;
+      log(`SMS refs ${sms.refs}, dropped ${sms.dropped}, rate-limited ${sms.rateLimited}; WhatsApp ${wa.refs}; ${secs.toFixed(0)}s`);
+      assert(sms.duplicateRefs === 0 && wa.duplicateRefs === 0, "no duplicate on any channel");
+      assert(wa.refs === sms.dropped, `exactly the dropped SMS went to WhatsApp (${wa.refs} vs ${sms.dropped})`);
+      assert(sms.refs / secs <= 110, "SMS sent at no more than ~100/s");
+      return `${n} notified in ${secs.toFixed(0)}s: ${sms.refs - sms.dropped} by SMS, ${wa.refs} silently-dropped SMS recovered via WhatsApp, 0 duplicates, worker killed mid-run`;
+    },
+  },
+  {
+    id: "s14",
+    title: "Wrong normalisation found after publication: corrected revision, ranks change, departments notified (one down for a day)",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      await uploadAllSheets(seed);
+      const fin = await publishKeys("FINAL");
+      await waitScored(fin);
+      const ct = await staff("controller");
+      const t1 = new Date(Date.now() + 60_000).toISOString();
+      // Revision 1 is published with shift 2 left un-normalised (the injected mistake).
+      await api("POST", `${U.scoring}/admin/publications`, { publishAt: t1, reason: "Final result", normalisation: { faultSkipShifts: [2] } }, ct);
+      await waitFor("revision 1 imported", async () => (await one(`select count(*)::int n from results.revisions`)).n === 1, 120_000);
+      await setClock(t1);
+      await waitFor("revision 1 delivered to departments", async () => {
+        const r = await one(`select count(*)::int n, count(*) filter (where status = 'DELIVERED')::int d from notifications.dept_messages where revision = 1`);
+        return r.n > 0 && r.n === r.d;
+      }, 60_000, 1000);
+      // Every department goes down; one stays down for a day.
+      const depts = [...Array(8)].map((_, i) => `DEPT-0${i + 1}`);
+      await sim("POST", "/departments/control/down", { departments: depts, down: true });
+      const t2 = new Date(new Date(t1).getTime() + 3600_000).toISOString();
+      await api("POST", `${U.scoring}/admin/publications`, { publishAt: t2, reason: "Correction: shift 2 normalisation was not applied" }, ct);
+      await waitFor("revision 2 imported", async () => (await one(`select count(*)::int n from results.revisions`)).n === 2, 120_000);
+      await setClock(t2);
+      const affected = await waitFor("revision 2 announced", async () => {
+        const r = await q(`select department from notifications.dept_messages where revision = 2 order by department`);
+        return r.length > 0 && r.map((x: any) => x.department as string);
+      }, 60_000, 1000);
+      const stuck = affected[0];
+      await sim("POST", "/departments/control/down", { departments: depts.filter((d) => d !== stuck), down: false });
+      log(`departments affected by revision 2: ${affected.join(", ")}; ${stuck} stays down`);
+      await waitFor("others delivered", async () => (await one(`select count(*)::int n from notifications.dept_messages where revision = 2 and status <> 'DELIVERED'`)).n === 1, 60_000, 1000);
+      // A day passes (virtual clock). Retries keep failing with back-off, then the department returns.
+      for (let h = 1; h <= 24; h += 6) { await setClock(new Date(new Date(t2).getTime() + h * 3600_000).toISOString()); await sleep(4000); }
+      await sim("POST", "/departments/control/down", { departments: [stuck], down: false });
+      await setClock(new Date(new Date(t2).getTime() + 26 * 3600_000).toISOString());
+      const m = await waitFor("stuck department delivered", async () => one(`select * from notifications.dept_messages where revision = 2 and department = $1 and status = 'DELIVERED'`, [stuck]), 60_000, 1000);
+      const st = (await sim("GET", "/departments/control/state")).body;
+      const dup = Object.values(st.received as Record<string, any[]>).flat().filter((x: any) => x.times > 1).length;
+      assert(st.badSignatures === 0 && dup === 0, "every delivery signed and received once");
+      const pulled = (await api("GET", `${U.notifications}/departments/${stuck}/messages?since=1`, undefined, await staff("department"))).body;
+      assert(pulled.length === 1, "department can also pull the revision it missed");
+      const changed = await one(`select count(*)::int n from results.result_rows a join results.result_rows b on b.candidate_id = a.candidate_id and b.revision = 2 where a.revision = 1 and a.rank <> b.rank`);
+      const c = (await one(`select candidate_id from notifications.notifications where kind = 'RESULT' and ref = '2' limit 1`)).candidate_id;
+      const res = (await api("GET", `${U.results}/results/${c}`, undefined, await candidateToken(c))).body;
+      assert(res.revisions.length === 2 && res.revisions[1].reason.startsWith("Correction"), "candidate sees both revisions with the reason");
+      await waitFor("changed candidates notified", async () => (await one(`select count(*)::int n from notifications.notifications x where ref = '2'
+        and not exists (select 1 from notifications.deliveries d where d.notification_id = x.id and d.status = 'DELIVERED')`)).n === 0, 180_000, 1000);
+      return `${changed.n} ranks changed; ${affected.length} departments notified; ${stuck} delivered after ${m.attempts} attempts across a day; candidates see revision history`;
     },
   },
   {

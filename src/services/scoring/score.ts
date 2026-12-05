@@ -79,13 +79,16 @@ export const round2 = (x: number) => {
   return (s * Math.round(Math.abs(x) * 100 + 1e-9)) / 100;
 };
 
-export function normalise(rows: Row[]) {
+// `faultSkipShifts` exists only for fault injection (scenario 14: "one shift's
+// normalisation is found to be wrong"): those shifts get raw marks unnormalised.
+export function normalise(rows: Row[], opts: { faultSkipShifts?: number[] } = {}) {
   const raw = (r: Row) => r.rawQ / 4;
   const overall = stats(rows.map(raw));
   const byShift = new Map<number, ShiftStats>();
   for (const sh of [...new Set(rows.map((r) => r.shift))].sort()) byShift.set(sh, stats(rows.filter((r) => r.shift === sh).map(raw)));
   const out: NormRow[] = rows.map((r) => {
     const s = byShift.get(r.shift)!;
+    if (opts.faultSkipShifts?.includes(r.shift)) return { ...r, raw: raw(r), normalised: round2(raw(r)), rank: 0 };
     const z = s.sd === 0 ? 0 : (raw(r) - s.mean) / s.sd;
     return { ...r, raw: raw(r), normalised: round2(z * overall.sd + overall.mean), rank: 0 };
   });

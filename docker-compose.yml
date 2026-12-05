@@ -22,6 +22,9 @@ x-node: &node
     ALLOCATION_URL: http://allocation-api:3000
     SCORING_URL: http://scoring-api:3000
     RESULTS_URL: http://results-api:3000
+    NOTIFICATIONS_URL: http://notifications-api:3000
+    DEPT_SECRET: ${DEPT_SECRET:-dev-dept-secret}
+    DEPARTMENTS: "8" # demo scale; the board has ~40
     SIMULATORS_URL: http://simulators:4000
     PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080/api/allocation}
     CHAOS_ENABLED: "1"
@@ -124,6 +127,18 @@ services:
     environment: { <<: *env, SERVICE_NAME: results-worker }
     depends_on: { <<: *deps, results-api: { condition: service_healthy } }
 
+  notifications-api:
+    <<: [*node, *health]
+    command: ["npx", "tsx", "src/services/notifications/api.ts"]
+    environment: { <<: *env, SERVICE_NAME: notifications-api, PORT: "3000" }
+    ports: ["3005:3000"]
+
+  notifications-worker:
+    <<: *node
+    command: ["npx", "tsx", "src/services/notifications/worker.ts"]
+    environment: { <<: *env, SERVICE_NAME: notifications-worker, SMS_RECEIPT_TIMEOUT_MS: "15000" }
+    depends_on: { <<: *deps, notifications-api: { condition: service_healthy } }
+
   # Public edge: React UI + /api/<service>/... routing. The only port a browser needs.
   web:
     <<: [*node, *health]
@@ -144,6 +159,7 @@ services:
       ALLOCATION_URL: http://allocation-api:3000
       SCORING_URL: http://scoring-api:3000
       RESULTS_URL: http://results-api:3000
+      NOTIFICATIONS_URL: http://notifications-api:3000
       SIMULATORS_URL: http://simulators:4000
 
 volumes:

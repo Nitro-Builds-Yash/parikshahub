@@ -70,5 +70,15 @@ export async function checkInvariants(): Promise<Check[]> {
     where ac.status = 'READY' and (ac.seat_id <> a.seat_id or ac.photo_version <> c.photo_version)`);
   add("I8 replaced admit cards are invalid", multi.n === 0 && stale.n === 0, `candidates with >1 valid card: ${multi.n}, valid-but-stale cards: ${stale.n}`);
 
+  // 9. Every notification reached the candidate on at least one channel; never twice on one channel.
+  const notif = await one(`select count(*)::int total,
+    count(*) filter (where not exists (select 1 from notifications.deliveries d where d.notification_id = n.id and d.status = 'DELIVERED'))::int unreached
+    from notifications.notifications n`);
+  const sms = (await sim("GET", "/sms/control/stats")).body;
+  const wa = (await sim("GET", "/whatsapp/control/stats")).body;
+  add("I9 every candidate notified on >= 1 channel, never twice on a channel", notif.unreached === 0 && sms.duplicateRefs === 0 && wa.duplicateRefs === 0,
+    `${notif.total} notifications, ${notif.unreached} not yet delivered; SMS sent ${sms.refs} (dropped silently ${sms.dropped}, duplicates ${sms.duplicateRefs}); WhatsApp ${wa.refs} (duplicates ${wa.duplicateRefs})`);
+
+  // 10. Privacy is checked through the API in s12 (403 on another candidate's result, card and photo).
   return out;
 }

@@ -178,16 +178,17 @@ export async function readiness() {
   return { ready: blockers.length === 0, blockers, keyIds };
 }
 
-export async function computeNormalisation(keyIds: Record<string, number>) {
+export type NormParams = { faultSkipShifts?: number[] };
+export async function computeNormalisation(keyIds: Record<string, number>, params: NormParams = {}) {
   const ids = Object.values(keyIds);
   const { rows } = await db.execute(sql`select s.candidate_id, s.serial, s.shift, m.key_id, m.raw_q, m.wrong, c.dob::text as dob
     from scoring.sheets s join scoring.marks m on m.serial = s.serial and m.key_id = any(${intArray(ids)})
     join scoring.candidates c on c.id = s.candidate_id where s.status = 'READ'`);
   const src = rows as any[];
-  const n = normalise(src.map((r) => ({ candidateId: r.candidate_id, shift: r.shift, rawQ: r.raw_q, wrong: r.wrong, dob: r.dob })));
+  const n = normalise(src.map((r) => ({ candidateId: r.candidate_id, shift: r.shift, rawQ: r.raw_q, wrong: r.wrong, dob: r.dob })), params);
   const bySerial = new Map(src.map((r) => [r.candidate_id, r]));
   return db.transaction(async (tx) => {
-    const run = (await tx.execute(sql`insert into scoring.norm_runs (key_ids, stats, candidates) values (${JSON.stringify(keyIds)}::jsonb,
+    const run = (await tx.execute(sql`insert into scoring.norm_runs (key_ids, params, stats, candidates) values (${JSON.stringify(keyIds)}::jsonb, ${JSON.stringify(params)}::jsonb,
       ${JSON.stringify({ overall: n.overall, byShift: n.byShift })}::jsonb, ${n.rows.length}) returning id`)).rows[0] as any;
     for (let i = 0; i < n.rows.length; i += 2000) {
       const chunk = n.rows.slice(i, i + 2000);
@@ -202,11 +203,11 @@ export async function computeNormalisation(keyIds: Record<string, number>) {
 // Build the published snapshot (JSON lines in object storage) and announce it.
 // The results service imports it into its own read model; scoring can then be
 // stopped without affecting lookups (scenario 12).
-export async function publish(publishAt: string, reason: string) {
+export async function publish(publishAt: string, reason: string, params: NormParams = {}) {
   const r = await readiness();
   if (!r.ready) throw new HttpError(409, `not ready to publish: ${r.blockers.join("; ")}`);
-  let norm = (await db.execute(sql`select id from scoring.norm_runs where key_ids = ${JSON.stringify(r.keyIds)}::jsonb order by id desc limit 1`)).rows[0] as any;
-  const normId: number = norm?.id ?? (await computeNormalisation(r.keyIds));
+  let norm = (await db.execute(sql`select id from scoring.norm_runs where key_ids = ${JSON.stringify(r.keyIds)}::jsonb and params = ${JSON.stringify(params)}::jsonb order by id desc limit 1`)).rows[0] as any;
+  const normId: number = norm?.id ?? (await computeNormalisation(r.keyIds, params));
   const { rows } = await db.execute(sql`
     select nm.*, k.version as key_version, m.correct, m.wrong as m_wrong, m.blank, m.dropped, m.detail, s.sha256,
       pk.version as prev_key_version, pm.detail as prev_detail, pm.raw_q as prev_raw_q
