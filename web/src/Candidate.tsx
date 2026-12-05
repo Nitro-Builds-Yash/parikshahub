@@ -109,7 +109,7 @@ function AdmitCard({ s, d, name }: { s: NonNullable<Session>; d: Data; name?: st
   const card = d.card?.status;
   const [qr, setQr] = useState("");
   useEffect(() => {
-    if (d.card?.verifyToken) QRCode.toDataURL(`${location.origin}/verify/${d.card.verifyToken}`, { margin: 1, width: 280, color: { dark: "#23252b", light: "#ffffff" } }).then(setQr);
+    if (d.card?.verifyToken) QRCode.toDataURL(`${location.origin}/verify/${d.card.verifyToken}`, { margin: 1, width: 280, color: { dark: "#1d2420", light: "#ffffff" } }).then(setQr);
   }, [d.card?.verifyToken]);
   const initials = (name ?? "").split(" ").map((w) => w[0]).join("").slice(0, 2);
   if (card !== "READY")
@@ -185,7 +185,7 @@ function Result({ r }: { r: any }) {
       {ch && ch.changedQuestions.length > 0 && (
         <div className="change">
           <b>Why your marks changed after the provisional key:</b> raw {ch.provisionalRaw} → {ch.finalRaw}. The final key changed {ch.changedQuestions.length === 1 ? "question" : "questions"}{" "}
-          {ch.changedQuestions.map((x: any) => x.q).join(", ")}. They are circled in blue below.
+          {ch.changedQuestions.map((x: any) => x.q).join(", ")}. They are circled on your sheet below.
         </div>
       )}
       <h3 style={{ marginTop: 24 }}>Your answer sheet, as scored</h3>

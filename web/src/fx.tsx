@@ -105,12 +105,15 @@ export function CountUp({ value, format = (v: number) => v.toLocaleString("en-IN
   useEffect(() => {
     if (reduced()) { setV(value); return; }
     const start = from.current, t0 = performance.now();
+    const whole = Number.isInteger(value);
     let raf = 0;
     const tick = (t: number) => {
       const p = Math.min(1, (t - t0) / duration);
-      const cur = start + (value - start) * (1 - Math.pow(1 - p, 3));
+      let cur = start + (value - start) * (1 - Math.pow(1 - p, 3));
+      if (whole) cur = Math.round(cur);
+      from.current = cur; // an update arriving mid-count continues from what is on screen
       setV(cur);
-      if (p < 1) raf = requestAnimationFrame(tick); else from.current = value;
+      if (p < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
