@@ -67,7 +67,7 @@ Order of work: shared core → payments (S1) → allocation and admit cards (S2�
 
 13. **SMS is cheap but drops 2% silently; WhatsApp is reliable but costs more and its receipts are late** (IT cell). The only signal for a silent drop is a missing receipt. Decision **D20**: send SMS first; if no receipt arrives within a timeout (15 s in the demo, minutes in production), send WhatsApp once. A late WhatsApp receipt only updates status, and never triggers a resend.
 
-14. **"9 lakh notifications within 30 minutes" vs. "SMS accepts 100 a second"**. 9 lakh ÷ 100/s = 2.5 hours. SMS alone cannot meet the target. The rate limiter keeps us under the vendor's limit (back-pressure), and operations.md sizes the WhatsApp-first option the board would need.
+14. **"9 lakh notifications within 30 minutes" vs. "SMS accepts 100 a second"**. 9 lakh ÷ 100/s = 2.5 hours. SMS alone cannot meet the target. Decision **D23**: each wave of notifications gets an SMS budget, the number the vendor can send before the deadline (100/s × 30 min × 0.8 headroom = 1,44,000, minus SMS already queued). Everyone beyond the budget goes WhatsApp-first: it costs more, but it is the only way to tell 9 lakh people in 30 minutes. Either channel falls back to the other if it fails, and the rate limiter still keeps SMS under the vendor's limit. Scenario 19 proves it at scale (the window is scaled down with the candidate count).
 
 15. **Departments "need to know at once, even if our server was down"**. Decision **D21**: push signed webhooks, retried with back-off for as long as it takes, plus a pull endpoint so a department can always catch up by itself.
 
@@ -157,13 +157,17 @@ A state change and its event are written in one DB transaction. A relay publishe
 
 **D17: Event versions.** Every event carries `version` and `minReader`. An additive change (e.g. `applicant.ready` v2 adds phone and email) keeps `minReader` at 1: old consumers read the fields they know, and new ones upcast older events. A breaking change raises `minReader`; an old consumer leaves such a message pending (not acked, not dead-lettered), and an upgraded replica in the same group picks it up. Demonstrated live in S17.
 
+**D23: Result-day SMS budget.** See conflict 14. `smsBudget()` is unit-tested; the overflow goes to `notify-whatsapp` with its own primary delivery row, so invariant 9 (one message per channel) still holds by primary key.
+
+**D24: VERIFY re-runs what produced the active run.** After a cancellation, the active run is derived from its parent (D-records above). A verify run now re-derives it from the parent and compares hashes, instead of comparing a fresh full allocation (which legitimately differs). The random-sequence scenario (S20) found this: "cancel, then verify" reported MISMATCH although nothing was wrong.
+
 **D16: Admit card versions by fingerprint.** A card is current if its (seat, photo version) matches the candidate's. Re-running a batch skips current cards. A crashed `GENERATING` row is finished under the same version, so there are no gaps and no duplicates.
 
 ---
 
 ## 6. Scenario status
 
-Run with `docker compose run --rm tests npm run scenario -- all --seed 42`. Every run starts from a clean slate, injects faults, then checks invariants I1–I8.
+Run with `docker compose run --rm tests npm run scenario -- all --seed 42`. Every run starts from a clean slate, injects faults, then checks invariants I1–I9 (I10, privacy, is checked through the API in S12).
 
 | # | Scenario | Status | Evidence |
 |---|---|---|---|
@@ -178,15 +182,17 @@ Run with `docker compose run --rm tests npm run scenario -- all --seed 42`. Ever
 | 9 | Objections paid and refunded exactly once | **Pass** | 240 objections, 192 upheld and refunded once (decision events replayed), 48 rejected, none refunded; repeat objection not charged |
 | 10 | Revised key: re-score, re-normalise, explain | **Pass** | Candidate sees q10, 20, 30 (changed) and 40 (dropped) |
 | 11 | Scoring worker crash during re-score | **Pass** | Worker killed mid-run; every sheet scored exactly once |
-| 12 | Results at the minute; lookups without scoring | **Pass** | 20/20 hidden at T−2s, visible at T; 403 cross-candidate. Stopping scoring is a manual step (README) |
+| 12 | Results at the minute; lookups without scoring | **Pass** | 20/20 hidden at T−2s, visible at T; 403 cross-candidate; scoring-api and scoring-worker held down (`chaos:down`) while 200 lookups all answer |
 | 13 | SMS 100/s with silent drops; reach everyone; no duplicates | **Pass** | 1,500 notified in 36 s; the 41 silent drops recovered via WhatsApp; worker killed mid-run; 0 duplicates |
 | 14 | Corrected revision, departments notified, one down for a day | **Pass** | Injected sign error in shift 2 normalisation; ranks changed; 8 departments notified; the down one delivered after 6 attempts across a (virtual) day; pull API works |
 | 15 | Late, out-of-order attendance | **Pass** | Stale and repeated records ignored; 3 absent candidates' sheets flagged, not scored; others publish |
 | 16 | Corrupt image does not block | **Pass** | 3 corrupt flagged + alerted; everything else processed; rescans recovered |
 | 17 | Event shape change, old and new side by side | **Pass** | v1 and v2 replicas in one group; each compatible event handled once; breaking v3 left pending |
 | 18 | Merit list deleted and rebuilt | **Pass** | Rebuilt from event history; SHA-256 identical |
+| 19 | Result-day deadline (9 lakh in 30 min, SMS 100/s) | **Pass** | Window scaled to the run size; SMS-first stays inside the budget, the rest WhatsApp-first; everyone reached, 0 duplicates |
+| 20 | Random action sequences (invariants 2–4) | **Pass** | Seeded sequence of re-runs, cancellations, worker kills, broken/duplicate/resumed uploads; I2–I4 checked after every step; same seed, same sequence |
 
-Also covered: property test over 150 random worlds and random cancellation sequences (invariants 2 and 3), and unit tests for scoring, normalisation and rounding.
+Also covered: property test over 150 random worlds and random cancellation sequences (invariants 2 and 3), the live random-sequence scenario S20 (invariants 2–4 against the running system), and unit tests for scoring, normalisation, rounding and the SMS budget.
 
 ---
 
@@ -196,6 +202,8 @@ Also covered: property test over 150 random worlds and random cancellation seque
 - **Selection to departments is a stand-in** (D18): merit order dealt round-robin, not real post preferences.
 - **The OMR "image" is simulated**: bytes with a header and JSON, not a real scan. The reading step is isolated in `readSheet()`, which is where a real OMR engine would plug in.
 - **Demo-grade auth**: candidates log in with application number + DOB; staff use fixed demo passwords.
+- **Departments:** the demo and CI run 8 department endpoints (`DEPARTMENTS`), not the board's ~40; nothing in the code depends on the number.
+- **The simulator serves the question paper with its answers** (`/hub/paper/:shift`) so demo buttons can build keys; on a public demo that is visible to anyone. The platform's own keys need an expert or controller token.
 - **The hub simulator keeps state in memory.** Restarting it loses its "good originals" for rescans. Fine for a simulator.
 - **The live demo runs in one process** (`src/allinone.ts`) to fit a free 512 MB instance, with chaos kills disabled there. Worker kills are shown with docker compose and in CI.
 - **Objection decisions use the first FINAL key per shift.** A second FINAL key does not re-decide objections (a deliberate choice: a refund, once made, stays made).

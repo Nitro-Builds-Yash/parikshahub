@@ -1,3 +1,4 @@
+import { checkInvariants } from "./invariants.js";
 import { api, sim, U, q, one, staff, candidateToken, waitFor, kill, setClock, baseline, waitForCards, uploadAllSheets, publishKeys, waitScored, sleep, redis } from "./lib.js";
 
 // A different valid 1x1 PNG (white) for the photo-update scenario.
@@ -297,8 +298,23 @@ export const scenarios: Scenario[] = [
       assert(on.every((r) => r.status === 200), "everyone sees results at the minute");
       const peek = await api("GET", `${U.results}/results/${ids[1]}`, undefined, toks[0]);
       assert(peek.status === 403, "a candidate cannot read another candidate's result");
-      log("results-api serves from its own schema; run `docker compose stop scoring-api scoring-worker` and re-query to see it live");
-      return `20/20 hidden at T-2s, 20/20 visible at T; cross-candidate read refused (403)`;
+      // Stop the scoring services and keep looking results up: the read model must not need them.
+      await redis.set("chaos:down:scoring-api", "1"); await redis.set("chaos:down:scoring-worker", "1");
+      let scoringDown = false, ok = 0, lookups = 0;
+      try {
+        await sleep(2500);
+        scoringDown = await api("GET", `${U.scoring}/health`).then((r) => r.status !== 200, () => true);
+        if (process.env.CHAOS_ENABLED === "1") assert(scoringDown, "scoring-api is stopped for this part");
+        for (let round = 0; round < 10; round++) {
+          const rs = await Promise.all(ids.map((id, i) => api("GET", `${U.results}/results/${id}`, undefined, toks[i])));
+          lookups += rs.length; ok += rs.filter((r) => r.status === 200).length;
+        }
+      } finally {
+        await redis.del("chaos:down:scoring-api"); await redis.del("chaos:down:scoring-worker");
+      }
+      assert(ok === lookups, `every lookup answered while scoring was down (${ok}/${lookups})`);
+      await waitFor("scoring back", async () => api("GET", `${U.scoring}/health`).then((r) => r.status === 200, () => false), 120_000, 1000);
+      return `20/20 hidden at T-2s, 20/20 visible at T; cross-candidate read refused (403); ${ok}/${lookups} lookups answered with scoring ${scoringDown ? "stopped" : "running (no chaos here)"}`;
     },
   },
   {
@@ -512,6 +528,98 @@ export const scenarios: Scenario[] = [
       const after = await rebuildFromHistory();
       assert(after.hash === before.hash && after.rows === before.rows, "rebuilt merit list identical to published one");
       return `${after.rows} rows rebuilt from ${after.replayed} event(s); hash ${after.hash.slice(0, 12)} identical`;
+    },
+  },
+  {
+    id: "s19",
+    title: "Result day deadline: 9 lakh told within 30 minutes although SMS takes only 100/s (overflow goes WhatsApp-first)",
+    async run({ seed, n, log }) {
+      // Scale the 30-minute window by the same factor as the candidate count (9 lakh -> n).
+      const deadlineS = Math.max(1, (30 * 60 * n) / 900_000);
+      const budget = Math.floor(100 * deadlineS * 0.8);
+      await baseline(n, seed);
+      await uploadAllSheets(seed);
+      const fin = await publishKeys("FINAL");
+      await waitScored(fin);
+      await redis.set("notify:deadline_s", String(deadlineS));
+      try {
+        const publishAt = new Date(Date.now() + 60_000).toISOString();
+        await api("POST", `${U.scoring}/admin/publications`, { publishAt, reason: "Final result" }, await staff("controller"));
+        await waitFor("revision imported", async () => (await one(`select count(*)::int n from results.revisions`)).n === 1, 120_000);
+        await setClock(publishAt);
+        await waitFor("notifications created", async () => (await one(`select count(*)::int n from notifications.notifications`)).n === n, 120_000, 1000);
+        const first = await one(`select count(*) filter (where channel = 'SMS')::int sms, count(*) filter (where channel = 'WHATSAPP')::int wa from notifications.deliveries`);
+        log(`deadline scaled to ${deadlineS.toFixed(1)}s -> SMS budget ${budget}; planned ${first.sms} SMS-first, ${first.wa} WhatsApp-first`);
+        assert(first.sms <= budget, `SMS-first stays inside what the vendor can send before the deadline (${first.sms} <= ${budget})`);
+        assert(first.sms + first.wa === n, "every candidate has exactly one first channel");
+        await waitFor("every candidate reached", async () => (await one(`select count(*)::int n from notifications.notifications x
+          where not exists (select 1 from notifications.deliveries d where d.notification_id = x.id and d.status = 'DELIVERED')`)).n === 0, 300_000, 1000);
+        const sms = (await sim("GET", "/sms/control/stats")).body;
+        const wa = (await sim("GET", "/whatsapp/control/stats")).body;
+        assert(sms.duplicateRefs === 0 && wa.duplicateRefs === 0, "no duplicate on any channel");
+        return `budget ${budget} SMS for a ${deadlineS.toFixed(1)}s window; ${first.wa} went WhatsApp-first; all ${n} reached, 0 duplicates`;
+      } finally {
+        await redis.del("notify:deadline_s");
+      }
+    },
+  },
+  {
+    id: "s20",
+    title: "Random action sequences from the seed: invariants 2-4 hold under cancellations, re-runs, broken/duplicate/resumed uploads and worker kills",
+    async run({ seed, n, log }) {
+      // Seeded PRNG: the same seed replays the same sequence of actions.
+      let st = seed >>> 0;
+      const rnd = () => { st = (st + 0x6d2b79f5) >>> 0; let t = st; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+      const pick = <T,>(xs: T[]) => xs[Math.floor(rnd() * xs.length)];
+      const holds = async (ids: string[], after: string) => {
+        const checks = await checkInvariants();
+        for (const id of ids) { const c = checks.find((x) => x.id.startsWith(id + " ")); assert(c?.ok, `${id} after ${after}: ${c?.detail}`); }
+      };
+      await baseline(n, seed);
+      const ct = await staff("controller");
+      const done: string[] = [];
+      // Phase 1, before the exam: invariants 2 and 3.
+      let cancels = 0;
+      for (let step = 0; step < 6; step++) {
+        const action = pick(cancels < 2 ? ["verify", "cancel", "kill-allocation", "verify"] : ["verify", "kill-allocation"]);
+        if (action === "verify") {
+          const v = (await api("POST", `${U.allocation}/admin/allocation/runs`, { mode: "VERIFY" }, ct)).body.runId;
+          const r = await waitFor("verify run done", async () => { const x = (await api("GET", `${U.allocation}/admin/allocation/runs/${v}`, undefined, ct)).body; return ["VERIFIED", "MISMATCH"].includes(x.status) && x; });
+          assert(r.status === "VERIFIED", `re-run on the same data gives the same seats (step ${step})`);
+        } else if (action === "cancel") {
+          const centres = await q(`select distinct s.centre_id from allocation.runs r join allocation.assignments a on a.run_id = r.id join allocation.seats s on s.id = a.seat_id where r.status = 'ACTIVE' order by 1`);
+          const centre = pick(centres.map((c: any) => c.centre_id as string));
+          const runId = (await api("POST", `${U.allocation}/admin/centres/${centre}/cancel`, {}, ct)).body.runId;
+          await waitFor("cancellation run active", async () => (await api("GET", `${U.allocation}/admin/allocation/runs/${runId}`, undefined, ct)).body.status === "ACTIVE");
+          cancels++;
+        } else {
+          await kill("allocation-worker");
+          await sleep(1500);
+        }
+        done.push(action);
+        await holds(["I2", "I3"], `${action} (step ${step})`);
+      }
+      // Phase 2, after the exam: invariant 4.
+      const batch = `B-${seed}`;
+      let started = false;
+      for (let step = 0; step < 8; step++) {
+        const action = pick(started ? ["upload-breaks", "resume", "duplicate-batch", "kill-scoring", "resume"] : ["upload-breaks", "duplicate-batch"]);
+        if (action === "upload-breaks") await uploadAllSheets(seed, { breakAfter: 1 + Math.floor(rnd() * n) });
+        else if (action === "duplicate-batch") await uploadAllSheets(seed, { duplicateBatch: true });
+        else if (action === "resume") await sim("POST", "/hub/resume", { batchId: batch });
+        else { await kill("scoring-worker"); await sleep(1500); }
+        started = true;
+        done.push(action);
+        await holds(["I4"], `${action} (upload step ${step})`);
+      }
+      await sim("POST", "/hub/resume", { batchId: batch });
+      await waitFor("all sheets read", async () => (await one(`select count(*)::int n from scoring.sheets where status = 'RECEIVED'`)).n === 0, 180_000, 1000);
+      const s = await one(`select count(*)::int n from scoring.sheets`);
+      const seated = await one(`select count(*)::int n from allocation.runs r join allocation.assignments a on a.run_id = r.id where r.status = 'ACTIVE'`);
+      assert(s.n === seated.n, `every seated candidate's sheet stored exactly once (${s.n}/${seated.n})`);
+      await holds(["I2", "I3", "I4"], "the whole sequence");
+      log("actions:", done.join(", "));
+      return `${done.length} random actions (${done.join(", ")}); I2-I4 held after every step; ${s.n} sheets stored once`;
     },
   },
 ];

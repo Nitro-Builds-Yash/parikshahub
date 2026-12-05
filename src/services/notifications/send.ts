@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { db } from "../../shared/db.js";
+import { db, textArray } from "../../shared/db.js";
 import { now } from "../../shared/clock.js";
 import { config } from "../../shared/config.js";
 import { httpJson } from "../../shared/http.js";
@@ -8,6 +8,7 @@ import { enqueue, queue } from "../../shared/queue.js";
 import { getObject } from "../../shared/s3.js";
 import { sha256 } from "../../shared/crypto.js";
 import { log } from "../../shared/logger.js";
+import { redis } from "../../shared/redis.js";
 
 // How long to wait for an SMS delivery receipt before falling back to WhatsApp.
 // The vendor drops ~2% silently, so "no receipt" is the only signal we get.
@@ -15,19 +16,41 @@ export const RECEIPT_TIMEOUT_MS = Number(process.env.SMS_RECEIPT_TIMEOUT_MS ?? 3
 const VENDOR = { SMS: `${config.urls.simulators}/sms`, WHATSAPP: `${config.urls.simulators}/whatsapp` } as const;
 export const deptSecret = (dept: string) => hmac(process.env.DEPT_SECRET ?? "dev-dept-secret", dept);
 
-// Create notifications (+ a QUEUED SMS delivery each) and queue the SMS jobs.
+// Result day: 9 lakh people must be told within 30 minutes, but the SMS vendor
+// takes only 100 a second (9 lakh would take 2.5 hours). So each wave gets an SMS
+// budget: what the vendor can send inside the deadline, minus the SMS backlog
+// already queued. Anyone beyond the budget goes to WhatsApp first (costs more,
+// reliable, late receipts); either channel falls back to the other if it fails.
+export const SMS_PER_SECOND = Number(process.env.SMS_RATE ?? 100);
+export const NOTIFY_DEADLINE_S = Number(process.env.NOTIFY_DEADLINE_S ?? 30 * 60);
+export const smsBudget = (backlog: number, rate = SMS_PER_SECOND, deadlineS = NOTIFY_DEADLINE_S, headroom = 0.8) =>
+  Math.max(0, Math.floor(rate * deadlineS * headroom) - backlog);
+
+// Create notifications (+ one QUEUED primary delivery each) and queue the jobs.
 // Idempotent: unique keys make a second run insert nothing new.
 export async function createNotifications(items: { candidateId: string; kind: string; ref: string; text: string }[]) {
+  const backlog = Number(((await db.execute(sql`select count(*)::int n from notifications.deliveries where channel = 'SMS' and status in ('QUEUED','SENDING')`)).rows[0] as any).n);
+  // The deadline can be scaled down for a scaled-down test run (scenario s19).
+  const scaled = Number(await redis().get("notify:deadline_s"));
+  let budget = smsBudget(backlog, SMS_PER_SECOND, scaled > 0 ? scaled : NOTIFY_DEADLINE_S);
   for (let i = 0; i < items.length; i += 2000) {
     const chunk = items.slice(i, i + 2000);
     const ins = await db.execute(sql`
       with x as (select * from jsonb_to_recordset(${JSON.stringify(chunk)}::jsonb) as x("candidateId" text, kind text, ref text, text text)),
       n as (insert into notifications.notifications (candidate_id, kind, ref, text) select "candidateId", kind, ref, text from x
             on conflict (candidate_id, kind, ref) do nothing returning id)
-      insert into notifications.deliveries (notification_id, channel) select id, 'SMS' from n on conflict do nothing returning notification_id`);
-    const ids = (ins.rows as any[]).map((r) => r.notification_id as string);
-    for (let j = 0; j < ids.length; j += 1000)
-      await queue("notify-sms").addBulk(ids.slice(j, j + 1000).map((id) => ({ name: "send", data: { notificationId: id }, opts: { jobId: `sms_${id}` } })));
+      select id from n`);
+    const ids = (ins.rows as any[]).map((r) => r.id as string);
+    const sms = ids.slice(0, budget), wa = ids.slice(budget);
+    budget = Math.max(0, budget - sms.length);
+    for (const [channel, list] of [["SMS", sms], ["WHATSAPP", wa]] as const) {
+      if (!list.length) continue;
+      await db.execute(sql`insert into notifications.deliveries (notification_id, channel) select unnest(${textArray(list)})::uuid, ${channel} on conflict do nothing`);
+      const q = channel === "SMS" ? "notify-sms" : "notify-whatsapp", pre = channel === "SMS" ? "sms" : "wa";
+      for (let j = 0; j < list.length; j += 1000)
+        await queue(q).addBulk(list.slice(j, j + 1000).map((id) => ({ name: "send", data: { notificationId: id }, opts: { jobId: `${pre}_${id}` } })));
+    }
+    if (wa.length) log.info({ sms: sms.length, whatsapp: wa.length }, "SMS budget for the deadline used up; rest go WhatsApp-first");
   }
 }
 
@@ -89,6 +112,14 @@ export async function fallbackSweep() {
   const ids = (ins.rows as any[]).map((r) => r.notification_id);
   for (let j = 0; j < ids.length; j += 1000)
     await queue("notify-whatsapp").addBulk(ids.slice(j, j + 1000).map((id: string) => ({ name: "send", data: { notificationId: id }, opts: { jobId: `wa_${id}` } })));
+  // WhatsApp-first deliveries the vendor refused fall back to SMS, once.
+  const back = await db.execute(sql`insert into notifications.deliveries (notification_id, channel)
+    select d.notification_id, 'SMS' from notifications.deliveries d
+    where d.channel = 'WHATSAPP' and d.status = 'FAILED'
+      and not exists (select 1 from notifications.deliveries s where s.notification_id = d.notification_id and s.channel = 'SMS')
+    limit 5000
+    on conflict do nothing returning notification_id`);
+  for (const r of back.rows as any[]) await enqueue("notify-sms", "send", { notificationId: r.notification_id }, { jobId: `sms_${r.notification_id}` });
   // Re-queue anything still QUEUED a minute later: its job was lost (crash
   // between commit and enqueue) or gave up after retries. A fresh job id per
   // minute, because BullMQ ignores an add whose id is still in its failed list.

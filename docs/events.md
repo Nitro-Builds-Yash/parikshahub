@@ -45,7 +45,7 @@ Defaults for every queue: 5 attempts, exponential back-off from 1 s, stalled-job
 | `scoring` | `read`, `score` (500 sheets), `rescore-plan`, `publish` | `read` 5, `score` 10 | scoring | `marks` PK `(serial, key_id)`; reads `on conflict do nothing` |
 | `notify-plan` | `revision` | — | notifications (after commit) | notifications unique on (candidate, kind, ref) |
 | `notify-sms` | `send` | — (limiter: **100/s**) | notifications | deliveries PK (notification, channel); QUEUED→SENDING compare-and-set; a retry after a crash asks the vendor by reference instead of resending |
-| `notify-whatsapp` | `send` | — | fallback sweep | same as SMS |
+| `notify-whatsapp` | `send` | — | planner (result-day overflow beyond the SMS budget, D23) and fallback sweep | same as SMS; a WhatsApp-first delivery that fails falls back to SMS once |
 | `notify-sweep` | `fallback` (every 5 s), `departments` (every 3 s) | — | notifications | fallback inserts WhatsApp delivery once per notification; department messages unique (department, revision) |
 | `dead-letter` | `dead` | — | any worker | for people |
 

@@ -73,3 +73,12 @@ describe("normalisation", () => {
     expect(round2(2.675)).toBe(2.68);
   });
 });
+
+import { smsBudget } from "../../src/services/notifications/send.js";
+describe("result-day SMS budget", () => {
+  it("fits the 30-minute deadline at 100 SMS a second, leaving the rest to WhatsApp", () => {
+    expect(smsBudget(0, 100, 1800, 0.8)).toBe(144_000); // 9 lakh would need 2.5 h on SMS alone
+    expect(smsBudget(150_000, 100, 1800, 0.8)).toBe(0); // backlog already fills the window
+    expect(smsBudget(44_000, 100, 1800, 0.8)).toBe(100_000);
+  });
+});

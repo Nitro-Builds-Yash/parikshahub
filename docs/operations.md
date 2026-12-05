@@ -50,7 +50,7 @@ Throughput flattens at about 6,400 req/s from 50 connections. Beyond 200 connect
 - **Need:** 20 lakh in an hour ≈ **556/s** average. Assume 3× in the first minutes ≈ **1,700/s**.
 - **Where it struggles:** one process saturates at about 4,000 req/s, and p99 climbs past 200 concurrent connections. So **3 results-api replicas** cover the peak with headroom.
 - **Why it holds:** lookups touch only the results schema and Redis (rows of a revision are immutable, cached 1 h). Scoring can be stopped entirely (scenario 12). The snapshot is imported before the announced minute; at the minute, nothing heavy happens, only the visibility check flips.
-- **Notifications (not built; sizing for the design):** SMS at 100/s takes **2.5 hours** for 9 lakh. That cannot meet "within 30 minutes". So WhatsApp has to carry most of the first wave (or a second SMS vendor), with SMS used as the fallback for anyone with no receipt. This conflict is noted in solution.md.
+- **Notifications:** SMS at 100/s takes **2.5 hours** for 9 lakh, which cannot meet "within 30 minutes". So each wave gets an SMS budget of what the vendor can send before the deadline (1,44,000 with 20% headroom) and the other ~7.5 lakh go WhatsApp-first (D23, scenario 19). WhatsApp then has to sustain ~420/s for 30 minutes; it is the cost line that grows. A second SMS vendor would shrink it.
 
 ## How marks and money stay correct
 

@@ -1,3 +1,4 @@
+import { enableChaos } from "./chaos.js";
 import express, { type Request, type Response, type NextFunction } from "express";
 import { log } from "./logger.js";
 import { withTrace, newTraceId, currentTraceId } from "./trace.js";
@@ -37,6 +38,7 @@ export class HttpError extends Error {
 // port (PORT_REGISTRATION=3001 ...). In compose each service has its own PORT.
 export function listen(app: express.Express, name?: string) {
   finish(app);
+  enableChaos();
   const port = Number((name && process.env[`PORT_${name.toUpperCase()}`]) || config.port);
   // In the single-process demo, internal services listen on loopback only, so
   // the host's port detection can only ever see the public web port.

@@ -37,6 +37,26 @@ export async function executeRun(runId: number) {
   if (!run || run.status !== "QUEUED") return { skipped: run?.status };
   const t0 = Date.now();
 
+  // VERIFY re-runs whatever produced the active run, on the same data: a full
+  // allocation from scratch, or (after a centre cancelled) the derivation from
+  // its parent run. A fresh full run would legitimately differ from a derived one.
+  if (run.mode === "VERIFY") {
+    const act = await activeRun();
+    if (act?.kind === "CANCELLATION") {
+      const prevRows = (await db.execute(sql`select candidate_id, seat_id from allocation.assignments where run_id = ${act.parent_run_id}`)).rows as any[];
+      const prev = new Map(prevRows.map((r) => [r.candidate_id as string, r.seat_id as number]));
+      const { cands, seats } = await loadInput(true);
+      const cancelled = new Set(((await db.execute(sql`select id from allocation.centres where status = 'CANCELLED'`)).rows as any[]).map((r) => r.id));
+      const r = reallocateAfterCancellation(prev, cands, seats, cancelled);
+      const inputHash = hashInput(cands, seats), outputHash = hashOutput(r.assignments);
+      const ok = act.input_hash === inputHash && act.output_hash === outputHash;
+      await db.execute(sql`update allocation.runs set status = ${ok ? "VERIFIED" : "MISMATCH"}, input_hash = ${inputHash}, output_hash = ${outputHash},
+        allocated = ${r.assignments.size}, unallocated = ${JSON.stringify(r.unallocated)}::jsonb,
+        note = ${`re-derived run ${act.id} from run ${act.parent_run_id} and compared`} where id = ${runId}`);
+      return { status: ok ? "VERIFIED" : "MISMATCH", ms: Date.now() - t0 };
+    }
+  }
+
   if (run.kind === "FULL") {
     const { cands, seats } = await loadInput();
     const r = allocate(cands, seats);
