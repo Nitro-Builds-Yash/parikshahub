@@ -344,7 +344,7 @@ html.has-cursor, html.has-cursor * { cursor: none !important; }
 @keyframes mq { to { transform: translateX(-50%); } }
 .mq-row { display: flex; }
 .mq-row span { font-family: var(--display); font-weight: 800; font-size: clamp(36px, 6vw, 84px); letter-spacing: -0.03em; white-space: nowrap; display: inline-flex; align-items: center; gap: .4em; padding-right: .4em; line-height: 1.05; }
-.mq-row span.outline { color: transparent; -webkit-text-stroke: 2px var(--night); }
+.mq-row span.outline { background-image: linear-gradient(180deg, rgba(36, 18, 58, .18), rgba(36, 18, 58, .42)); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .7)); }
 .mq-dot { width: .5em; height: .5em; border-radius: 50%; background: var(--night); display: inline-block; }
 
 /* how it works: big numbered steps */
@@ -607,4 +607,58 @@ body:has(.verify-scene) .topbar { margin-bottom: -76px; }
   .topbar .board b { font-size: 15px; }
   .topbar .board span { font-size: 12px; }
   .topbar { padding: 6px 8px 6px 10px; }
+}
+
+/* ======================================================================
+   Glass type: headlines and big numbers look cut from glass
+   ====================================================================== */
+/* dark sections: white-to-lilac glass with a bright edge and violet glow */
+.band h1 .rise, .verify-scene h1, .unfold-card h2, .big-score, .stat b, .ops .stage .metric, .scrub span {
+  background-image: linear-gradient(180deg, #ffffff 0%, #f6efff 34%, #d4b8ff 70%, #a888e6 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+}
+.band h1, .verify-scene h1, .unfold-card h2, .big-score, .stats, .scrub {
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .25)) drop-shadow(0 14px 32px rgba(140, 82, 255, .45));
+}
+/* second headline line: hollow frosted glass */
+.hero h1 .soft .rise, .band h1 .soft .rise {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, .62) 0%, rgba(214, 190, 255, .34) 55%, rgba(170, 130, 240, .18) 100%);
+}
+/* no text strokes: the variable font has overlapping outlines, so strokes would draw seams inside letters */
+/* a slow light sweep across the biggest glass words */
+.verify-scene h1, .unfold-card h2, .big-score {
+  background-image:
+    linear-gradient(110deg, transparent 38%, rgba(255, 255, 255, .95) 48%, transparent 58%),
+    linear-gradient(180deg, #ffffff 0%, #f6efff 34%, #d4b8ff 70%, #a888e6 100%);
+  background-size: 260% 100%, 100% 100%; background-repeat: no-repeat;
+  background-position: 130% 0, 0 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .verify-scene h1, .unfold-card h2, .big-score { animation: glass-shine 7s ease-in-out infinite; }
+}
+@keyframes glass-shine { 0%, 55% { background-position: 130% 0, 0 0; } 100% { background-position: -130% 0, 0 0; } }
+.big-score small { -webkit-text-fill-color: #cdbbe6; }
+
+/* sunflower glass for the proof numbers and the score digits */
+.proofs b {
+  background-image: linear-gradient(180deg, #fff6cf 0%, #ffd23f 55%, #ff9e3d 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 8px 22px rgba(255, 190, 40, .45));
+}
+.band .eyebrow-free, .reveal-result .lbl { text-shadow: 0 0 18px rgba(255, 210, 63, .45); }
+
+/* light pages: violet glass */
+.how h2, .sheet h2 {
+  background-image: linear-gradient(180deg, #4a2480 0%, #7a3fc4 60%, #a46ff0 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 10px 24px rgba(122, 63, 196, .25));
+}
+.step-big .no {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, .9), rgba(210, 180, 255, .45));
+  -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+  background-image: linear-gradient(180deg, rgba(210, 180, 255, .55), rgba(122, 63, 196, .18)); transition: filter .6s;
+}
+.step-big.in .no {
+  background-image: linear-gradient(180deg, #e9d9ff 0%, #a46ff0 45%, #6a2fb8 100%);
+  filter: drop-shadow(0 12px 26px rgba(122, 63, 196, .45));
 }
