@@ -147,3 +147,41 @@ table.t td { border-bottom: 1px solid var(--ink-soft); padding: var(--s2); verti
 .tabs { display: flex; gap: var(--s2); border-bottom: 1.5px solid var(--ink); margin-top: var(--s5); }
 .tabs button { border: none; background: none; padding: var(--s2) var(--s4); cursor: pointer; color: var(--graphite-2); font-weight: 700; border-bottom: 3px solid transparent; margin-bottom: -1.5px; }
 .tabs button[aria-selected="true"] { color: var(--graphite); border-bottom-color: var(--graphite); }
+
+/* ---------- roll-number grid (sign-in) ---------- */
+.roll { display: inline-grid; grid-auto-flow: column; gap: 6px; padding: var(--s4); border: 1.5px solid var(--ink); border-radius: var(--radius); background: var(--paper); }
+.roll .rcol { display: grid; gap: 4px; justify-items: center; }
+.roll .box { width: 28px; height: 34px; border: 1.5px solid var(--ink); border-radius: 2px; display: grid; place-items: center; font-size: 20px; font-weight: 700; margin-bottom: 4px; color: var(--graphite); }
+.roll .bubble { --d: 22px; border-width: 1.5px; font-size: 11px; transition: background .18s, border-color .18s, color .18s; }
+.roll .prefix { align-self: start; display: grid; gap: 4px; justify-items: center; }
+.roll .prefix .box { width: auto; padding: 0 6px; color: var(--ink); }
+.roll-cap { font-size: 14px; color: var(--ink); font-weight: 700; margin: var(--s5) 0 var(--s2); }
+@media (max-width: 640px) { .roll { gap: 3px; padding: var(--s2); } .roll .box { width: 22px; height: 28px; font-size: 16px; } .roll .bubble { --d: 18px; font-size: 9px; } }
+
+/* ---------- write-in digit boxes ---------- */
+.digits { display: inline-flex; gap: 4px; align-items: flex-end; }
+.digits .d { min-width: .78em; padding: 0 .06em; border: 2px solid var(--ink); border-radius: 3px; text-align: center; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.digits .d.dot { border: none; min-width: .3em; padding: 0; }
+.digits.xl { font-size: 56px; }
+.digits.lg { font-size: 40px; }
+.digits.md { font-size: 28px; }
+@media (max-width: 640px) { .digits.xl { font-size: 38px; } .digits.lg { font-size: 30px; } }
+
+/* ---------- admit card stub ---------- */
+.stub { display: grid; grid-template-columns: 112px 1fr 140px; gap: var(--s5); align-items: start; border: 1.5px solid var(--ink); border-radius: var(--radius); padding: var(--s5) var(--s5) var(--s5) var(--s6); position: relative; margin-top: var(--s6);
+  background: linear-gradient(var(--paper), var(--paper)) padding-box; }
+.stub::before { content: ""; position: absolute; left: 14px; top: 10px; bottom: 10px; border-left: 2px dashed var(--ink-soft); }
+.stub > .cap { position: absolute; top: -12px; left: var(--s4); background: var(--paper); padding: 0 var(--s2); color: var(--ink); font-size: 14px; font-weight: 700; }
+.photo { width: 112px; height: 136px; border: 1.5px solid var(--ink); border-radius: 2px; display: grid; place-items: center; background: repeating-linear-gradient(45deg, var(--paper-2) 0 8px, #fff 8px 16px); font-size: 36px; font-weight: 700; color: var(--graphite-2); }
+.qr { width: 140px; text-align: center; font-size: 12px; color: var(--graphite-2); }
+.qr img { width: 140px; height: 140px; image-rendering: pixelated; border: 1.5px solid var(--ink); border-radius: 2px; }
+@media (max-width: 760px) { .stub { grid-template-columns: 90px 1fr; } .photo { width: 90px; height: 110px; } .qr { grid-column: 1 / -1; width: auto; } .qr img { width: 120px; height: 120px; } }
+
+/* ---------- control room ---------- */
+.now { display: flex; gap: var(--s4); align-items: center; border: 2px solid var(--graphite); border-radius: var(--radius); padding: var(--s4) var(--s5); margin-top: var(--s5); }
+.now .bubble { --d: 40px; flex: none; }
+.now b { display: block; font-size: 18px; }
+.stage.current { background: var(--paper-2); box-shadow: inset 0 0 0 2px var(--graphite); }
+.stage .head .bubble.prog { border-color: var(--graphite); color: var(--graphite); background: conic-gradient(var(--graphite) 0 var(--p), var(--paper) var(--p) 100%); }
+.stage .head .bubble.prog span { background: var(--paper); border-radius: 50%; width: 60%; height: 60%; display: grid; place-items: center; font-size: 11px; }
+.foot { margin-top: var(--s8); padding-top: var(--s4); border-top: 1.5px solid var(--ink); font-size: 13px; color: var(--graphite-2); display: flex; flex-wrap: wrap; gap: var(--s4); justify-content: space-between; }

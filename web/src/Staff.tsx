@@ -52,27 +52,40 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
   const done = (b: boolean) => (b ? "filled" : "empty");
 
   const stages = [
-    { t: "Applications", m: n(r.applicants?.total), d: `${n(r.applicants?.paid)} paid, ${n(r.applicants?.waived)} fee waived, ${n(r.orders?.pending)} payments awaiting the bank`, ok: r.applicants?.total > 0,
+    { t: "Applications", p: r.applicants?.total ? 1 : 0, m: n(r.applicants?.total), d: `${n(r.applicants?.paid)} paid, ${n(r.applicants?.waived)} fee waived, ${n(r.orders?.pending)} payments awaiting the bank`, ok: r.applicants?.total > 0,
       a: <button className="btn ghost" disabled={!!busy} onClick={() => act(`Seeded ${size} applicants`, async () => (await call("/registration/admin/seed", { body: { count: size, seed: 42 }, token: t })).body)}>Add {size} applicants</button> },
-    { t: "Money", m: inr(r.orders?.collected_paise ?? 0), d: `${n(r.refunds?.done)} refunds paid (${inr(r.refunds?.refunded_paise ?? 0)}), ${n(r.orders?.objections_paid)} objections paid`, ok: (r.orders?.collected_paise ?? 0) > 0 || r.applicants?.waived > 0 },
-    { t: "Centres", m: n(a.centres), d: `${n(a.seats)} seats across 3 shifts${a.cancelled_centres ? `, ${a.cancelled_centres} cancelled` : ""}`, ok: a.centres > 0,
+    { t: "Money", p: r.applicants?.total ? (r.applicants.paid + r.applicants.waived) / r.applicants.total : 0, m: inr(r.orders?.collected_paise ?? 0), d: `${n(r.refunds?.done)} refunds paid (${inr(r.refunds?.refunded_paise ?? 0)}), ${n(r.orders?.objections_paid)} objections paid`, ok: (r.orders?.collected_paise ?? 0) > 0 || r.applicants?.waived > 0 },
+    { t: "Centres", p: a.centres ? 1 : 0, m: n(a.centres), d: `${n(a.seats)} seats across 3 shifts${a.cancelled_centres ? `, ${a.cancelled_centres} cancelled` : ""}`, ok: a.centres > 0,
       a: <button className="btn ghost" disabled={!!busy} onClick={() => act("Centres added", async () => (await call("/allocation/admin/centres/seed", { body: { seed: 42, districts: 30, centresPerDistrict: 2, minSeats: Math.ceil(size / 150), maxSeats: Math.ceil(size / 70) }, token: t })).body)}>Add centres</button> },
-    { t: "Seat allocation", m: n(seated), d: a.activeRun ? `run ${a.activeRun.id}, ${a.activeRun.unallocated} unplaced; re-runs verified: ${count(a.verifyRuns, "VERIFIED")}, mismatched: ${count(a.verifyRuns, "MISMATCH")}` : "No allocation yet", ok: !!a.activeRun,
+    { t: "Seat allocation", p: a.candidates ? seated / a.candidates : 0, m: n(seated), d: a.activeRun ? `run ${a.activeRun.id}, ${a.activeRun.unallocated} unplaced; re-runs verified: ${count(a.verifyRuns, "VERIFIED")}, mismatched: ${count(a.verifyRuns, "MISMATCH")}` : "No allocation yet", ok: !!a.activeRun,
       a: <div className="row"><button className="btn ghost" disabled={!!busy} onClick={() => act("Allocation run", async () => (await call("/allocation/admin/allocation/runs", { body: { mode: "ACTIVATE" }, token: t })).body)}>Allocate</button>
         <button className="btn ghost" disabled={!!busy || !a.activeRun} onClick={() => act("Re-run to verify", async () => (await call("/allocation/admin/allocation/runs", { body: { mode: "VERIFY" }, token: t })).body)}>Re-run to verify</button></div> },
-    { t: "Admit cards", m: `${n(cardsReady)} / ${n(seated)}`, d: `${count(a.cards, "GENERATING")} being generated, ${count(a.cards, "INVALID")} replaced and invalid`, ok: seated > 0 && cardsReady >= seated, bar: seated ? cardsReady / seated : 0 },
-    { t: "Answer sheets", m: n(totalSheets), d: `${n(sheets("READ"))} read, ${sheets("NEEDS_REVIEW")} need a person, ${sheets("CORRUPT")} corrupt, ${sheets("FLAGGED")} flagged absent`, ok: totalSheets > 0 && sheets("READ") === totalSheets - sheets("FLAGGED"),
+    { t: "Admit cards", p: seated ? cardsReady / seated : 0, m: `${n(cardsReady)} / ${n(seated)}`, d: `${count(a.cards, "GENERATING")} being generated, ${count(a.cards, "INVALID")} replaced and invalid`, ok: seated > 0 && cardsReady >= seated, bar: seated ? cardsReady / seated : 0 },
+    { t: "Answer sheets", p: seated ? Math.min(1, sheets("READ") / seated) : 0, m: n(totalSheets), d: `${n(sheets("READ"))} read, ${sheets("NEEDS_REVIEW")} need a person, ${sheets("CORRUPT")} corrupt, ${sheets("FLAGGED")} flagged absent`, ok: totalSheets > 0 && sheets("READ") === totalSheets - sheets("FLAGGED"),
       a: <div className="row"><button className="btn ghost" disabled={!!busy || !seated} onClick={() => act("Hubs uploaded sheets", async () => (await call("/simulators/hub/run", { body: { hubId: "HUB-1", batchId: `B-${Date.now()}`, seed: 42, faults: { unreadable: 3, corrupt: 2, breakAfter: Math.floor(seated / 2) } }, token: t })).body)}>Upload (breaks halfway)</button>
         <button className="btn ghost" disabled={!!busy} onClick={() => act("Upload resumed", async () => { const b = log.find((l) => l.includes("Hubs uploaded"))?.match(/"batchId":"([^"]+)"/)?.[1]; return (await call("/simulators/hub/resume", { body: { batchId: b }, token: t })).body; })}>Resume</button>
         <button className="btn ghost" disabled={!!busy} onClick={() => act("Rescan requested", async () => (await call("/simulators/hub/rescan", { body: {}, token: t })).body)}>Rescan corrupt</button></div> },
-    { t: "Answer keys", m: (sc.keys ?? []).length ? `v${Math.max(...sc.keys.map((k: any) => k.version))}` : "none", d: (sc.keys ?? []).filter((k: any, i: number, arr: any[]) => arr.findLast((x: any) => x.shift === k.shift) === k).map((k: any) => `shift ${k.shift}: v${k.version} ${k.stage.toLowerCase()}, ${n(k.scored)} scored`).join("; ") || "Experts have not published a key", ok: (sc.keys ?? []).some((k: any) => k.stage === "FINAL"),
+    { t: "Answer keys", p: (() => { const fin = new Set((sc.keys ?? []).filter((k: any) => k.stage === "FINAL").map((k: any) => k.shift)).size; const any = new Set((sc.keys ?? []).map((k: any) => k.shift)).size; return any ? (fin ? fin / 3 : 0.34) : 0; })(), m: (sc.keys ?? []).length ? `v${Math.max(...sc.keys.map((k: any) => k.version))}` : "none", d: (sc.keys ?? []).filter((k: any, i: number, arr: any[]) => arr.findLast((x: any) => x.shift === k.shift) === k).map((k: any) => `shift ${k.shift}: v${k.version} ${k.stage.toLowerCase()}, ${n(k.scored)} scored`).join("; ") || "Experts have not published a key", ok: (sc.keys ?? []).some((k: any) => k.stage === "FINAL"),
       a: <div className="row"><button className="btn ghost" disabled={!!busy} onClick={() => keys("PROVISIONAL", false)}>Provisional</button><button className="btn ghost" disabled={!!busy} onClick={() => keys("FINAL", true)}>Final (revised)</button></div> },
-    { t: "Results", m: lastRev ? `rev ${lastRev.revision}` : st.ready?.ready ? "ready" : "blocked", d: lastRev ? `${lastRev.announced_at ? "Live since" : "Goes live"} ${when(lastRev.publish_at)}: ${lastRev.reason}` : (st.ready?.blockers ?? []).join("; ") || "", ok: !!lastRev?.announced_at,
+    { t: "Results", p: lastRev?.announced_at ? 1 : lastRev ? 0.5 : 0, m: lastRev ? `rev ${lastRev.revision}` : st.ready?.ready ? "ready" : "blocked", d: lastRev ? `${lastRev.announced_at ? "Live since" : "Goes live"} ${when(lastRev.publish_at)}: ${lastRev.reason}` : (st.ready?.blockers ?? []).join("; ") || "", ok: !!lastRev?.announced_at,
       a: <div className="row"><button className="btn ghost" disabled={!!busy || !st.ready?.ready} onClick={() => act("Publication scheduled", async () => (await call("/scoring/admin/publications", { body: { publishAt: new Date(Date.parse(st.clock ?? new Date().toISOString()) + 120_000).toISOString(), reason: lastRev ? "Correction" : "Final result" }, token: t })).body)}>Publish in 2 minutes</button>
         {lastRev && !lastRev.announced_at && <button className="btn ghost" onClick={() => act("Clock moved to publication minute", async () => (await call("/simulators/control/clock", { body: { now: lastRev.publish_at }, token: t })).body)}>Skip to that minute</button>}</div> },
-    { t: "Notifications", m: `${n(nt.notifications?.reached)} / ${n(nt.notifications?.total)}`, d: `${n(smsDelivered)} by SMS, ${n(waDelivered)} rescued by WhatsApp; ${(nt.departments ?? []).filter((x: any) => x.status === "DELIVERED").length} of ${(nt.departments ?? []).length} department notices delivered`, ok: nt.notifications?.total > 0 && nt.notifications?.reached === nt.notifications?.total,
+    { t: "Notifications", p: nt.notifications?.total ? nt.notifications.reached / nt.notifications.total : 0, m: `${n(nt.notifications?.reached)} / ${n(nt.notifications?.total)}`, d: `${n(smsDelivered)} by SMS, ${n(waDelivered)} rescued by WhatsApp; ${(nt.departments ?? []).filter((x: any) => x.status === "DELIVERED").length} of ${(nt.departments ?? []).length} department notices delivered`, ok: nt.notifications?.total > 0 && nt.notifications?.reached === nt.notifications?.total,
       bar: nt.notifications?.total ? nt.notifications.reached / nt.notifications.total : 0 },
   ];
+
+  const nextIdx = stages.findIndex((x) => !x.ok && x.t !== "Money");
+  const advice: Record<string, string> = {
+    Applications: "Add applicants to start the exam cycle.",
+    Centres: "Add exam centres and their seats.",
+    "Seat allocation": "Allocate seats. Re-run it to prove the result is identical.",
+    "Admit cards": "Admit cards are being generated in the background. Watch them fill.",
+    "Answer sheets": "After the exam, district hubs upload answer sheets. Try a broken upload, then resume it.",
+    "Answer keys": "Publish the provisional key, take objections, then the final key.",
+    Results: st.ready?.ready ? "Every sheet is scored against the final key. Schedule the publication." : `Publication is blocked: ${(st.ready?.blockers ?? []).join("; ")}.`,
+    Notifications: "Candidates are being told by SMS; anyone the SMS misses gets WhatsApp.",
+  };
+  const next = stages[nextIdx];
 
   return (
     <>
@@ -84,12 +97,19 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
 
       {tab === "pipeline" && (
         <>
+          <div className="now" role="status">
+            <Bubble state={next ? "half" : "filled"}>{next ? nextIdx + 1 : "✓"}</Bubble>
+            <div><b>{next ? `Next: ${next.t.toLowerCase()}` : "Exam cycle complete"}</b><span className="muted">{next ? advice[next.t] : "Results are live and every candidate has been told. Try the fault switches, or publish a correction."}</span></div>
+          </div>
           <div className="row" style={{ marginTop: 16 }}><label className="in" style={{ width: 200, margin: 0 }}><span>Batch size for demo data</span>
             <input type="number" value={size} min={50} max={20000} step={50} onChange={(e) => setSize(Number(e.target.value))} /></label></div>
           <div className="pipeline" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
             {stages.map((x, i) => (
-              <div className="stage" key={x.t}>
-                <div className="head"><Bubble state={done(!!x.ok) as any}>{i + 1}</Bubble><b>{x.t}</b></div>
+              <div className={`stage ${i === nextIdx ? "current" : ""}`} key={x.t}>
+                <div className="head">
+                  {x.ok ? <Bubble state="filled">{i + 1}</Bubble> : <span className="bubble prog" style={{ ["--p" as any]: `${Math.round(100 * Math.min(1, x.p || 0))}%` }} title={`${Math.round(100 * (x.p || 0))}% done`}><span>{i + 1}</span></span>}
+                  <b>{x.t}</b>
+                </div>
                 <div className="metric">{x.m}</div>
                 {"bar" in x && x.bar !== undefined && <div className="bar"><i style={{ width: `${Math.min(100, 100 * (x.bar as number))}%` }} /></div>}
                 <div className="detail">{x.d}</div>

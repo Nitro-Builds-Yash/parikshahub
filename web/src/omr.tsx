@@ -37,3 +37,28 @@ export function AnswerSheet({ detail, before }: { detail: string; before?: strin
     </>
   );
 }
+
+// OMR roll-number block: one column per digit, bubbles 0-9, filled as you type.
+export function RollGrid({ value, digits = 7 }: { value: string; digits?: number }) {
+  const v = value.replace(/^APP/i, "").replace(/\D/g, "").slice(0, digits).padEnd(digits, " ");
+  return (
+    <div className="roll" aria-label={`Application number as the scanner reads it: APP${v.trim()}`}>
+      <div className="prefix"><div className="box">APP</div></div>
+      {[...v].map((ch, c) => (
+        <div className="rcol" key={c}>
+          <div className="box">{ch.trim()}</div>
+          {[...Array(10)].map((_, d) => <span key={d} className={`bubble ${ch === String(d) ? "filled" : ""}`} aria-hidden>{d}</span>)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Write-in boxes, one character per box, like the marks boxes on the sheet.
+export function Digits({ text, size = "lg", label }: { text: string; size?: "xl" | "lg" | "md"; label?: string }) {
+  return (
+    <span className={`digits ${size}`} role="img" aria-label={label ?? text}>
+      {[...text].map((c, i) => <span key={i} className={`d ${c === "." || c === "," ? "dot" : ""}`} aria-hidden>{c}</span>)}
+    </span>
+  );
+}

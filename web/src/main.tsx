@@ -5,6 +5,7 @@ import { call, type Session } from "./api";
 import { Candidate } from "./Candidate";
 import { Staff } from "./Staff";
 import { Verify } from "./Verify";
+import { RollGrid } from "./omr";
 
 function Login({ onIn }: { onIn: (s: Session) => void }) {
   const [mode, setMode] = useState<"candidate" | "staff">("candidate");
@@ -28,11 +29,9 @@ function Login({ onIn }: { onIn: (s: Session) => void }) {
       <div>
         <h1>Recruitment examination 2026</h1>
         <p>One written exam for about 3,200 government posts. Check your fee, seat, admit card and result here. Every candidate sees the result at the same minute.</p>
-        <div className="journey" style={{ gridTemplateColumns: "repeat(6, 1fr)", maxWidth: 420 }} aria-hidden>
-          {["Apply", "Pay", "Seat", "Card", "Result", "Notified"].map((l, i) => (
-            <div className="step" key={l}><span className={`bubble ${i < 3 ? "filled" : ""}`} style={{ ["--d" as any]: "36px", ["--i" as any]: i }} /><span className="sub" style={{ minHeight: 0 }}>{l}</span></div>
-          ))}
-        </div>
+        <div className="roll-cap">Your application number, the way the scanner reads it</div>
+        <RollGrid value={mode === "candidate" ? (a || demo?.candidate?.id || "") : demo?.candidate?.id ?? ""} />
+        <p className="note" style={{ marginTop: 12 }}>Type your number and watch the bubbles fill. One bubble per column, darkened fully: that is all the machine needs.</p>
         {demo?.ready === false && <p className="note">{demo.message ?? "Demo data is being prepared."}</p>}
       </div>
       <form className="field" onSubmit={go} style={{ marginTop: 0 }}>
@@ -68,6 +67,7 @@ function App() {
       </header>
       <main className="sheet">
         {verify ? <Verify token={decodeURIComponent(verify)} /> : !s ? <Login onIn={setS} /> : s.role === "candidate" ? <Candidate s={s} /> : <Staff s={s} />}
+        <footer className="foot"><span>Saptagiri State Recruitment Board, a fictional board for the Algohire assessment.</span><span>Results publish for everyone at the same minute.</span></footer>
       </main>
     </>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { call, inr, when, type Session } from "./api";
-import { Bubble, AnswerSheet } from "./omr";
+import { Bubble, AnswerSheet, Digits } from "./omr";
+import QRCode from "qrcode";
 
 type Data = { app?: any; card?: any; result?: any; resultStatus?: number; payments?: any[]; messages?: any[]; decisions?: any[] };
 
@@ -66,40 +67,16 @@ export function Candidate({ s }: { s: NonNullable<Session> }) {
         </section>
       )}
 
-      <div className="grid2">
-        <section className="field">
-          <div className="cap">Admit card</div>
-          {card === "READY" ? (
-            <>
-              <dl className="facts">
-                <dt>Centre</dt><dd>{d.card.seat?.centre_name} ({d.card.seat?.centre_id})</dd>
-                <dt>District</dt><dd>{d.card.seat?.district}</dd>
-                <dt>Shift</dt><dd>{d.card.seat?.shift}</dd>
-                <dt>Seat</dt><dd>{d.card.seat?.seat_no}{d.card.seat?.ground_floor ? ", ground floor" : ""}</dd>
-                <dt>Version</dt><dd>{d.card.version}{d.card.version > 1 ? " (older versions are no longer valid)" : ""}</dd>
-              </dl>
-              <div className="row" style={{ marginTop: 16 }}>
-                <button className="btn" onClick={async () => {
-                  const r = await fetch(`/api/allocation/candidates/${id}/admit-card/pdf`, { headers: { authorization: `Bearer ${s.token}` } });
-                  if (r.ok) window.open(URL.createObjectURL(await r.blob()));
-                }}>Download admit card</button>
-                <a className="btn ghost" href={`/verify/${d.card.verifyToken}`} target="_blank" rel="noreferrer">Check it like the gate officer</a>
-              </div>
-            </>
-          ) : card === "NOT_ALLOCATED" ? (
-            <p className="muted">Seats have not been allocated yet. You will get a seat in one of your three districts.</p>
-          ) : (
-            <>
-              <p>Your admit card is being prepared. You don't need to do anything; this page updates by itself.</p>
-              {d.card?.progress && (
-                <>
-                  <div className="bar" aria-hidden><i style={{ width: `${(100 * d.card.progress.ready) / Math.max(1, d.card.progress.total)}%` }} /></div>
-                  <p className="note num">{d.card.progress.ready.toLocaleString("en-IN")} of {d.card.progress.total.toLocaleString("en-IN")} cards ready</p>
-                </>
-              )}
-            </>
-          )}
+      <AdmitCard s={s} d={d} name={d.app?.name} />
+
+      {published ? <Result r={d.result} /> : (
+        <section className="field quiet">
+          <div className="cap">Result</div>
+          <p>{d.result?.announcedFor ? `Results will be published at ${when(d.result.announcedFor)}, for everyone at the same minute.` : "Results have not been announced yet."}</p>
         </section>
+      )}
+
+      <Objections s={s} payments={d.payments ?? []} decisions={d.decisions ?? []} onDone={load} />
 
         <section className="field">
           <div className="cap">Messages to you</div>
@@ -112,17 +89,59 @@ export function Candidate({ s }: { s: NonNullable<Session> }) {
             </tbody></table>
           )}
         </section>
-      </div>
 
-      {published ? <Result r={d.result} /> : (
-        <section className="field quiet">
-          <div className="cap">Result</div>
-          <p>{d.result?.announcedFor ? `Results will be published at ${when(d.result.announcedFor)}, for everyone at the same minute.` : "Results have not been announced yet."}</p>
-        </section>
-      )}
-
-      <Objections s={s} payments={d.payments ?? []} decisions={d.decisions ?? []} onDone={load} />
     </>
+  );
+}
+
+function AdmitCard({ s, d, name }: { s: NonNullable<Session>; d: Data; name?: string }) {
+  const id = s.who;
+  const card = d.card?.status;
+  const [qr, setQr] = useState("");
+  useEffect(() => {
+    if (d.card?.verifyToken) QRCode.toDataURL(`${location.origin}/verify/${d.card.verifyToken}`, { margin: 1, width: 280, color: { dark: "#23252b", light: "#ffffff" } }).then(setQr);
+  }, [d.card?.verifyToken]);
+  const initials = (name ?? "").split(" ").map((w) => w[0]).join("").slice(0, 2);
+  if (card !== "READY")
+    return (
+      <section className="field">
+        <div className="cap">Admit card</div>
+        {card === "NOT_ALLOCATED" ? <p className="muted">Seats have not been allocated yet. You will get a seat in one of your three districts.</p> : (
+          <>
+            <p>Your admit card is being prepared. You don't need to do anything; this page updates by itself.</p>
+            {d.card?.progress && (
+              <>
+                <div className="bar" aria-hidden><i style={{ width: `${(100 * d.card.progress.ready) / Math.max(1, d.card.progress.total)}%` }} /></div>
+                <p className="note num">{d.card.progress.ready.toLocaleString("en-IN")} of {d.card.progress.total.toLocaleString("en-IN")} cards ready</p>
+              </>
+            )}
+          </>
+        )}
+      </section>
+    );
+  const seat = d.card.seat ?? {};
+  return (
+    <section className="stub">
+      <div className="cap">Admit card, version {d.card.version}</div>
+      <div className="photo" aria-label="Photo on file">{initials}</div>
+      <div>
+        <dl className="facts">
+          <dt>Candidate</dt><dd>{name}</dd>
+          <dt>Centre</dt><dd>{seat.centre_name} ({seat.centre_id}), district {seat.district}</dd>
+          <dt>Shift</dt><dd>{seat.shift}</dd>
+          <dt>Seat</dt><dd><Digits text={String(seat.seat_no ?? "")} size="md" label={`Seat ${seat.seat_no}`} />{seat.ground_floor ? <span className="note"> ground floor</span> : null}</dd>
+        </dl>
+        {d.card.version > 1 && <p className="note" style={{ marginTop: 8 }}>This replaces your earlier card. Older versions now show as not valid at the gate.</p>}
+        <div className="row" style={{ marginTop: 16 }}>
+          <button className="btn" onClick={async () => {
+            const r = await fetch(`/api/allocation/candidates/${id}/admit-card/pdf`, { headers: { authorization: `Bearer ${s.token}` } });
+            if (r.ok) window.open(URL.createObjectURL(await r.blob()));
+          }}>Download admit card</button>
+          <a className="btn ghost" href={`/verify/${d.card.verifyToken}`} target="_blank" rel="noreferrer">Check it like the gate officer</a>
+        </div>
+      </div>
+      <div className="qr">{qr && <img src={qr} alt="QR code the gate officer scans" />}<div>Scan at the gate</div></div>
+    </section>
   );
 }
 
@@ -133,9 +152,9 @@ function Result({ r }: { r: any }) {
     <section className="field">
       <div className="cap">Your result</div>
       <div className="score">
-        <div><div className="lbl">Normalised marks</div><div className="big">{Number(r.normalised).toFixed(2)}</div></div>
-        <div><div className="lbl">Merit rank</div><div className="big">{r.rank.toLocaleString("en-IN")}</div></div>
-        <div><div className="lbl">Raw marks</div><div className="big" style={{ fontSize: 40 }}>{r.raw}</div></div>
+        <div><div className="lbl">Normalised marks</div><Digits text={Number(r.normalised).toFixed(2)} size="xl" /></div>
+        <div><div className="lbl">Merit rank</div><Digits text={String(r.rank)} size="xl" /></div>
+        <div><div className="lbl">Raw marks</div><Digits text={String(r.raw)} size="md" /></div>
       </div>
       <p className="note" style={{ marginTop: 12 }}>
         {r.breakdown.correct} correct, {r.breakdown.wrong} wrong, {r.breakdown.blank} left blank{r.breakdown.dropped ? `, ${r.breakdown.dropped} dropped (mark given to everyone)` : ""}. Answer key version {r.lineage.keyVersion}, normalisation version {r.lineage.normVersion}.
