@@ -8,6 +8,7 @@ import { SCHEMA } from "./schema.js";
 import { departmentFor, postsFor } from "./announce.js";
 import { config } from "../../shared/config.js";
 import { hmac } from "../../shared/crypto.js";
+import { parseCardToken } from "../../shared/tokens.js";
 
 await runMigrations(SCHEMA);
 await startClock();
@@ -102,6 +103,17 @@ app.get("/results/:candidateId", auth("candidate", "controller"), async (req, re
     // The candidate's own per-question outcomes (C correct, W wrong, B blank, D dropped, M multiple marks).
     answers: { detail: cur.detail, provisionalDetail: cur.prevDetail ?? null },
   });
+});
+
+// Public check of an admit card's QR code, served from this service's own read
+// model (built from admit_card events), so it keeps working when the allocation
+// service is down. Same answer shape as allocation's /verify.
+app.get("/cards/verify/:token", async (req, res) => {
+  const t = parseCardToken(String(req.params.token));
+  if (!t) return res.status(400).json({ valid: false, reason: "malformed or forged code" });
+  const c = (await db.execute(sql`select * from results.card_checks where candidate_id = ${t.candidateId} and version = ${t.version}`)).rows[0] as any;
+  if (!c) return res.status(404).json({ valid: false, reason: "unknown card" });
+  res.json({ valid: c.status === "VALID", status: c.status, reason: c.reason, candidateId: t.candidateId, name: c.masked_name, centreId: c.centre_id, shift: c.shift, seatNo: c.seat_no, version: c.version });
 });
 
 // Public check of a selection letter's QR code. Valid only while the selection

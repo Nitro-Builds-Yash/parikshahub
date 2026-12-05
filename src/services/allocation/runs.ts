@@ -97,6 +97,14 @@ async function activate(runId: number, inputHash: string, outputHash: string, al
     await tx.execute(sql`update allocation.runs set status = 'ACTIVE', activated_at = now(), input_hash = ${inputHash}, output_hash = ${outputHash},
       allocated = ${allocated}, unallocated = ${JSON.stringify(unallocated)}::jsonb where id = ${runId}`);
     await emit(tx, SCHEMA, "allocation.activated", { runId, kind, outputHash, allocated });
+    // Invariant 8: a candidate with no seat in the new run (their centre was
+    // cancelled and nothing was left) keeps no valid card. Withdraw it, everywhere.
+    const gone = await tx.execute(sql`update allocation.admit_cards ac set status = 'INVALID', invalid_reason = ${`withdrawn: no seat in allocation run ${runId}`}
+      where ac.status in ('READY', 'GENERATING')
+        and not exists (select 1 from allocation.assignments a where a.run_id = ${runId} and a.candidate_id = ac.candidate_id)
+      returning ac.candidate_id, ac.version`);
+    for (const g of gone.rows as any[])
+      await emit(tx, SCHEMA, "admit_card.withdrawn", { candidateId: g.candidate_id, version: g.version, reason: `withdrawn: no seat in allocation run ${runId}` });
   });
   if (kind === "FULL") await enqueue("admit-cards", "plan", { allocRunId: runId }, { jobId: `plan:${runId}`, priority: PRIORITY.NORMAL });
 }

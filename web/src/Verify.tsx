@@ -4,7 +4,7 @@ import { call } from "./api";
 // What a gate officer sees after scanning the QR code on an admit card.
 export function Verify({ token }: { token: string }) {
   const [r, setR] = useState<any>(null);
-  useEffect(() => { call(`/allocation/verify/${encodeURIComponent(token)}`).then((x) => setR(x.body)); }, [token]);
+  useEffect(() => { call(`/results/cards/verify/${encodeURIComponent(token)}`).then((x) => setR(x.body)); }, [token]);
   if (!r) return <div className="verify-scene"><p>Checking the admit card…</p></div>;
   return (
     <div className="verify-scene"><div>

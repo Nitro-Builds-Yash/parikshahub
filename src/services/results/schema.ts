@@ -29,3 +29,18 @@ export const resultRows = s.table("result_rows", {
   rank: integer("rank").notNull(),
   data: jsonb("data").notNull(),
 }, (t) => [primaryKey({ columns: [t.revision, t.candidateId] })]);
+
+// Read model for the public admit card QR check (invariant 8), built only from
+// admit_card.issued / admit_card.withdrawn events, so it keeps answering when
+// the allocation service is down and can be rebuilt from history.
+export const cardChecks = s.table("card_checks", {
+  candidateId: text("candidate_id").notNull(),
+  version: integer("version").notNull(),
+  centreId: text("centre_id").notNull(),
+  shift: integer("shift").notNull(),
+  seatNo: integer("seat_no"),
+  maskedName: text("masked_name"),
+  status: text("status").notNull(), // VALID | INVALID
+  reason: text("reason"),
+  eventId: text("event_id").notNull(),
+}, (t) => [primaryKey({ columns: [t.candidateId, t.version] })]);

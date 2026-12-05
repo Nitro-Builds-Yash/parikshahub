@@ -68,7 +68,13 @@ export async function checkInvariants(): Promise<Check[]> {
   const stale = await one(`select count(*)::int n from allocation.admit_cards ac join allocation.runs r on r.status = 'ACTIVE'
     join allocation.assignments a on a.run_id = r.id and a.candidate_id = ac.candidate_id join allocation.candidates c on c.id = ac.candidate_id
     where ac.status = 'READY' and (ac.seat_id <> a.seat_id or ac.photo_version <> c.photo_version)`);
-  add("I8 replaced admit cards are invalid", multi.n === 0 && stale.n === 0, `candidates with >1 valid card: ${multi.n}, valid-but-stale cards: ${stale.n}`);
+  const seatless = await one(`select count(*)::int n from allocation.admit_cards ac where ac.status = 'READY'
+    and not exists (select 1 from allocation.runs r join allocation.assignments a on a.run_id = r.id where r.status = 'ACTIVE' and a.candidate_id = ac.candidate_id)`);
+  // The public QR check is served by the results read model: it must agree with the cards.
+  const qrDisagree = await one(`select count(*)::int n from allocation.admit_cards ac full join results.card_checks rc on rc.candidate_id = ac.candidate_id and rc.version = ac.version
+    where ac.status in ('READY', 'INVALID') and ((ac.status = 'READY') is distinct from (rc.status = 'VALID'))`);
+  add("I8 replaced or withdrawn admit cards are invalid everywhere", multi.n === 0 && stale.n === 0 && seatless.n === 0 && qrDisagree.n === 0,
+    `candidates with >1 valid card: ${multi.n}, valid-but-stale cards: ${stale.n}, valid cards with no seat: ${seatless.n}, QR check disagreeing with the card: ${qrDisagree.n}`);
 
   // 9. Every notification reached the candidate on at least one channel; never twice on one channel.
   const notif = await one(`select count(*)::int total,

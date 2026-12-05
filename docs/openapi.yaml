@@ -179,6 +179,14 @@ paths:
       responses: { "200": { description: result }, "403": { description: not yours }, "404": { description: not published } }
   /results/merit:
     get: { summary: "Controller/department: merit list from latest visible revision", parameters: [{ name: limit, in: query, schema: { type: integer } }], responses: { "200": { description: list } } }
+  /results/cards/verify/{token}:
+    get:
+      summary: >-
+        Public admit card QR check, served from the results read model (built from admit_card events), so it answers
+        while the allocation service is down. Same answer as /allocation/verify/{token}.
+      security: []
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: "{ valid, status, reason, candidateId, name (masked), centreId, shift, seatNo, version }" }, "400": { description: forged }, "404": { description: unknown card } }
   /results/selection/verify/{token}:
     get:
       summary: >-

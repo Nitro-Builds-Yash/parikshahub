@@ -25,7 +25,8 @@ Every event has the same envelope (`src/shared/events.ts`):
 | `payment.confirmed` | 1 | registration | scoring (objections) | applicantId, orderId, purpose, txnId, amountPaise |
 | `refund.issued` | 1 | registration | (audit) | applicantId, orderId, txnId, refundId, reason |
 | `allocation.activated` | 1 | allocation | (audit) | runId, kind (FULL / CANCELLATION), outputHash, allocated |
-| `admit_card.issued` | 1 | allocation | notifications (version ≥ 2: "your card was reissued") | candidateId, version, centreId, shift |
+| `admit_card.issued` | 2 (minReader 1) | allocation | notifications (card version ≥ 2: "your card was reissued"); results (QR check read model) | candidateId, version, centreId, shift; v2 adds seatNo, maskedName (v1 upcasts with nulls) |
+| `admit_card.withdrawn` | 1 | allocation | results (QR check read model) | candidateId, version, reason. Emitted when a run is activated and the candidate has no seat in it |
 | `answer_key.published` | 1 | scoring | (audit) | shift, keyId, version, stage |
 | `results.snapshot_ready` | 1 | scoring | results | publicationId, normVersion, publishAt, reason, objectKey, sha256, rows. The rows are in the snapshot file in object storage |
 | `results.revision_published` | 1 | results (at the publication minute) | notifications | revision, reason, publishAt, notifyKey + sha256 (file: candidates whose result changed, department selection diffs), candidates, departments |

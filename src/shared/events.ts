@@ -65,6 +65,13 @@ export const catalogue = {
   },
   "admit_card.issued": {
     1: z.object({ candidateId: z.string(), version: z.number().int(), centreId: z.string(), shift: z.number().int() }),
+    // v2 adds what the public QR check shows, so the check can be served by a
+    // read model in another service. Additive: minReader stays 1.
+    2: z.object({ candidateId: z.string(), version: z.number().int(), centreId: z.string(), shift: z.number().int(), seatNo: z.number().int().nullable(), maskedName: z.string().nullable() }),
+  },
+  "admit_card.withdrawn": {
+    // A candidate lost their seat (e.g. their centre was cancelled and no seat was left): the card is invalid, with no replacement.
+    1: z.object({ candidateId: z.string(), version: z.number().int(), reason: z.string() }),
   },
   "answer_key.published": {
     1: z.object({ shift: z.number().int(), keyId: z.number().int(), version: z.number().int(), stage: z.enum(["PROVISIONAL", "FINAL"]) }),
@@ -104,7 +111,7 @@ type Latest<T extends EventType> = (typeof catalogue)[T] extends Record<number, 
 export type EventData<T extends EventType> = Latest<T>;
 
 // Additive versions declare the oldest reader that can still consume them.
-const minReaders: Partial<Record<EventType, number>> = { "applicant.ready": 1 };
+const minReaders: Partial<Record<EventType, number>> = { "applicant.ready": 1, "admit_card.issued": 1 };
 
 export const latestVersion = (type: EventType) => Math.max(...Object.keys(catalogue[type]).map(Number));
 
@@ -113,6 +120,8 @@ const upcasters: Partial<Record<EventType, Record<number, (d: any) => any>>> = {
 export function registerUpcaster(type: EventType, from: number, fn: (d: any) => any) {
   (upcasters[type] ??= {})[from] = fn;
 }
+
+registerUpcaster("admit_card.issued", 1, (d) => ({ ...d, seatNo: null, maskedName: null }));
 
 export function upcast(env: Envelope): Envelope {
   const type = env.type as EventType;

@@ -15,6 +15,13 @@
       "when": 1796474270611,
       "tag": "0001_announced_at",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796497420051,
+      "tag": "0002_card_checks",
+      "breakpoints": true
     }
   ]
 }

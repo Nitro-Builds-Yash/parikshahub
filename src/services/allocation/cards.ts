@@ -8,15 +8,8 @@ import { hmac } from "../../shared/crypto.js";
 import { config } from "../../shared/config.js";
 import { SCHEMA } from "./schema.js";
 
-export const cardToken = (candidateId: string, version: number) =>
-  `${candidateId}.${version}.${hmac(config.qrSecret, `${candidateId}.${version}`).slice(0, 16)}`;
-
-export function parseCardToken(token: string) {
-  const [candidateId, v, sig] = token.split(".");
-  const version = Number(v);
-  if (!candidateId || !version || cardToken(candidateId, version) !== token) return null;
-  return { candidateId, version, sig };
-}
+import { cardToken, parseCardToken, maskName } from "../../shared/tokens.js";
+export { cardToken, parseCardToken };
 
 async function renderPdf(c: any, version: number): Promise<Buffer> {
   const photo = await getObject(c.photo_key).catch(() => null);
@@ -92,7 +85,7 @@ export async function generateCard(candidateId: string) {
     await tx.execute(sql`update allocation.admit_cards set status = 'INVALID', invalid_reason = ${`replaced by version ${version}`}
       where candidate_id = ${candidateId} and version < ${version} and status <> 'INVALID'`);
     await tx.execute(sql`update allocation.candidates set card_dirty = false where id = ${candidateId} and photo_version = ${c.photo_version}`);
-    await emit(tx, SCHEMA, "admit_card.issued", { candidateId, version, centreId: c.centre_id, shift: c.shift });
+    await emit(tx, SCHEMA, "admit_card.issued", { candidateId, version, centreId: c.centre_id, shift: c.shift, seatNo: c.seat_no ?? null, maskedName: c.name ? maskName(c.name) : null });
   });
   return { version };
 }

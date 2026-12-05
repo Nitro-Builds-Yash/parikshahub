@@ -6,6 +6,7 @@ import { startClock } from "../../shared/clock.js";
 import { log } from "../../shared/logger.js";
 import { SCHEMA } from "./schema.js";
 import { importSnapshot } from "./importer.js";
+import { applyCardEvent } from "./cardchecks.js";
 import { announceDue } from "./announce.js";
 import { ensureBucket } from "../../shared/s3.js";
 
@@ -27,6 +28,8 @@ subscribe({
       const rev = await importSnapshot(tx, e.data);
       log.info({ revision: rev, publicationId: e.data.publicationId, publishAt: e.data.publishAt }, "result revision imported (visible from publishAt)");
     },
+    "admit_card.issued": (tx, e) => applyCardEvent(tx, e),
+    "admit_card.withdrawn": (tx, e) => applyCardEvent(tx, e),
   },
 });
 log.info("results worker started");

@@ -86,7 +86,34 @@ export const scenarios: Scenario[] = [
       const notified = await one(`select count(*)::int n, count(distinct candidate_id)::int c from notifications.notifications where kind = 'ADMIT_CARD'`);
       assert(notified.n === moved && notified.c === moved, `each moved candidate notified exactly once (${notified.n}/${moved})`);
       log(`${affected.length} moved out of ${centre}; ${shiftKept} kept their shift; ${notified.n} notified`);
-      return `${affected.length} moved (${shiftKept} same shift), ${before.size - affected.length} untouched, cards v2, old QR invalid, each moved candidate notified once`;
+      // The public QR check is a read model in another service: it must give the same answers
+      // with the allocation service stopped, and be rebuildable from history.
+      const probe = affected.filter((c) => after.has(c)).slice(0, 10);
+      await waitFor("QR read model caught up", async () => {
+        const r = await Promise.all(probe.map(async (c) => [(await api("GET", `${U.results}/cards/verify/${await tokenFor(c, 1)}`)).body.valid, (await api("GET", `${U.results}/cards/verify/${await tokenFor(c, 2)}`)).body.valid]));
+        return r.every(([v1, v2]) => v1 === false && v2 === true);
+      }, 60_000, 1000);
+      await redis.set("chaos:down:allocation-api", "1"); await redis.set("chaos:down:allocation-worker", "1");
+      let allocDown = false, answered = 0;
+      try {
+        await sleep(2500);
+        allocDown = await api("GET", `${U.allocation}/health`).then((r) => r.status !== 200, () => true);
+        if (process.env.CHAOS_ENABLED === "1") assert(allocDown, "allocation-api is stopped for this part");
+        for (const c of probe) {
+          const [o, nw] = [(await api("GET", `${U.results}/cards/verify/${await tokenFor(c, 1)}`)).body, (await api("GET", `${U.results}/cards/verify/${await tokenFor(c, 2)}`)).body];
+          assert(o.valid === false && nw.valid === true, `${c}: old card not valid, new card valid, with allocation stopped`);
+          answered += 2;
+        }
+      } finally {
+        await redis.del("chaos:down:allocation-api"); await redis.del("chaos:down:allocation-worker");
+      }
+      const { cardChecksHash, rebuildCardChecks } = await import("../src/services/results/cardchecks.js");
+      const before2 = await cardChecksHash();
+      await q(`delete from results.card_checks`);
+      const rebuilt = await rebuildCardChecks();
+      assert(rebuilt.hash === before2.hash && rebuilt.rows === before2.rows, "QR check read model rebuilt from history is identical");
+      await waitFor("allocation back", async () => api("GET", `${U.allocation}/health`).then((r) => r.status === 200, () => false), 120_000, 1000);
+      return `${affected.length} moved (${shiftKept} same shift), ${before.size - affected.length} untouched, cards v2, old QR invalid, each moved candidate notified once; ${answered} QR checks answered with allocation ${allocDown ? "stopped" : "running (no chaos here)"}; QR read model rebuilt from ${rebuilt.replayed} events, identical`;
     },
   },
   {
@@ -641,7 +668,7 @@ export const scenarios: Scenario[] = [
 ];
 
 async function tokenFor(candidateId: string, version: number) {
-  const { cardToken } = await import("../src/services/allocation/cards.js");
+  const { cardToken } = await import("../src/shared/tokens.js");
   return cardToken(candidateId, version);
 }
 void redis;
