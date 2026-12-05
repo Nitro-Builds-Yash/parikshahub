@@ -1,6 +1,6 @@
 import { scenarios } from "./scenarios.js";
 import { checkInvariants } from "./invariants.js";
-import { reset, pool, redis } from "./lib.js";
+import { reset, settle, pool, redis } from "./lib.js";
 
 // Usage: npm run scenario -- s01 s04 --seed 42 --n 3000      (or "all")
 const args = process.argv.slice(2);
@@ -18,6 +18,7 @@ for (const s of list) {
   try {
     await reset();
     const detail = await s.run({ seed, n, log: (...a) => console.log("   ", ...a) });
+    await settle();
     const inv = await checkInvariants();
     for (const c of inv) console.log(`   ${c.ok ? "ok  " : "FAIL"} ${c.id}: ${c.detail}`);
     const bad = inv.filter((c) => !c.ok);

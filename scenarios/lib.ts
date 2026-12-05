@@ -122,3 +122,12 @@ export async function waitScored(keyIds: number[], timeoutMs = 300_000) {
     return r.n === 0;
   }, timeoutMs, 1000);
 }
+
+// Before checking invariants, let in-flight work finish (e.g. notifications
+// still going out at 100/s after a publication). Invariants are about the
+// state the system converges to; this waits for it, up to a limit.
+export async function settle(timeoutMs = 300_000) {
+  await waitFor("notifications settled", async () => (await one(`select count(*)::int n from notifications.notifications x
+    where not exists (select 1 from notifications.deliveries d where d.notification_id = x.id and d.status = 'DELIVERED')`)).n === 0, timeoutMs, 1000).catch(() => {});
+  await waitFor("refunds settled", async () => (await one(`select count(*)::int n from registration.refunds where status = 'PENDING'`)).n === 0, 60_000, 1000).catch(() => {});
+}
