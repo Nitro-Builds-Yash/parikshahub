@@ -8,9 +8,9 @@ This document covers the requirements I derived from the brief, the conflicts I 
 
 ## 1. What I built first, and why
 
-The brief rewards correctness under failure first. So I built the **spine** before any breadth: a transactional outbox, an idempotent event consumer, and a database where invariants are **constraints**, not `if` statements. Then I added the parts that move money, seats and marks. Notifications (SMS/WhatsApp), objections and department webhooks were deliberately left for last, and are not done (section 7).
+The brief rewards correctness under failure first. So I built the **spine** before any breadth: a transactional outbox, an idempotent event consumer, and a database where invariants are **constraints**, not `if` statements. Then I added the parts that move money, seats and marks, and only then the parts that talk to the outside world (SMS, WhatsApp, departments) and the screens.
 
-Order of work: shared core → payments (S1) → allocation and admit cards (S2–S5) → ingestion and scoring (S7, S10, S11, S16) → results read model (S12, S18) → scenario runner, property tests, load test → docs.
+Order of work: shared core → payments (S1) → allocation and admit cards (S2–S5) → ingestion and scoring (S7, S10, S11, S16) → results read model (S12, S18) → scenario runner, property tests, load test → notifications and department webhooks (S13, S14) → objections, attendance, event versioning (S9, S15, S17) → UI.
 
 ---
 
@@ -65,7 +65,17 @@ Order of work: shared core → payments (S1) → allocation and admit cards (S2�
 
 12. **Chairman "go live at the minute, for everyone" vs. IT "20 lakh visitors in the first hour".** Data is imported before the minute (so there's no thundering herd on import), but visibility is decided per request against the shared clock. Rows of a revision are immutable, so they are cached safely once visible.
 
-13. **Recruiting departments "know at once even if our server was down"** and **SMS 2% silent drops**. Designs are in section 7. Not implemented.
+13. **SMS is cheap but drops 2% silently; WhatsApp is reliable but costs more and its receipts are late** (IT cell). The only signal for a silent drop is a missing receipt. Decision **D20**: send SMS first; if no receipt arrives within a timeout (15 s in the demo, minutes in production), send WhatsApp once. A late WhatsApp receipt only updates status, and never triggers a resend.
+
+14. **"9 lakh notifications within 30 minutes" vs. "SMS accepts 100 a second"**. 9 lakh ÷ 100/s = 2.5 hours. SMS alone cannot meet the target. The rate limiter keeps us under the vendor's limit (back-pressure), and operations.md sizes the WhatsApp-first option the board would need.
+
+15. **Departments "need to know at once, even if our server was down"**. Decision **D21**: push signed webhooks, retried with back-off for as long as it takes, plus a pull endpoint so a department can always catch up by itself.
+
+16. **"A sheet uploaded for a candidate marked absent is flagged, not scored" vs. invariant 6 "published only when every sheet is scored"**. Decision **D19**: flagged sheets are withheld for inquiry and excluded from normalisation. They do not block everyone else's result. Every other sheet must still be scored against the final key.
+
+17. **Objection refunds "exactly once"**. Decision **D22**: an objection is upheld if the first FINAL key differs from the provisional key on that question (changed answer or dropped). The refund is keyed by the order's captured transaction id, the same unique key as every other refund, so replaying the decision event cannot refund twice.
+
+18. **Which department gets which selected candidate?** The brief doesn't say (no post preferences). Decision **D18**: the top N on the merit list (N = posts) are dealt to departments in merit order, round-robin. This stands in for real post preferences, and it only affects which department gets notified.
 
 Open questions I would ask the board: should accessibility override preference order (D4)? Who approves a centre move outside a candidate's 3 districts (D6)? Is a candidate with an unreadable sheet allowed to be published as "withheld" so the rest can publish, or must everything wait (currently everything waits, per invariant 6)?
 
@@ -145,6 +155,8 @@ A state change and its event are written in one DB transaction. A relay publishe
 
 **D15: Virtual clock.** A single offset in Redis, refreshed every 250 ms by every service. The simulators expose `POST /control/clock` (controller token required).
 
+**D17: Event versions.** Every event carries `version` and `minReader`. An additive change (e.g. `applicant.ready` v2 adds phone and email) keeps `minReader` at 1: old consumers read the fields they know, and new ones upcast older events. A breaking change raises `minReader`; an old consumer leaves such a message pending (not acked, not dead-lettered), and an upgraded replica in the same group picks it up. Demonstrated live in S17.
+
 **D16: Admit card versions by fingerprint.** A card is current if its (seat, photo version) matches the candidate's. Re-running a batch skips current cards. A crashed `GENERATING` row is finished under the same version, so there are no gaps and no duplicates.
 
 ---
@@ -157,38 +169,37 @@ Run with `docker compose run --rm tests npm run scenario -- all --seed 42`. Ever
 |---|---|---|---|
 | 1 | Gateway timeout, duplicate + late callback | **Pass** | 1 capture, 1 event; forced double capture refunded once |
 | 2 | Allocation at scale, accessibility, identical re-run | **Pass** | Re-run `VERIFIED` (same input + output hash). Pure allocator: 9 lakh in 1.3 s |
-| 3 | Centre cancels; minimal moves; cards reissued | **Pass (no notification)** | 44 moved, 1,456 untouched, v2 cards, old QR invalid. Notification not built |
+| 3 | Centre cancels; minimal moves; cards reissued; notified once | **Pass** | 44 moved (all kept their shift), 1,456 untouched, v2 cards, old QR invalid, each moved candidate notified once |
 | 4 | Card generation, worker killed halfway | **Pass** | All cards version 1, none missing |
-| 5 | Photo update jumps the bulk run | **Pass** | v2 ready while bulk at ~50%; old QR invalid; nobody else regenerated |
-| 6 | Card status during generation | **Partial** | Status endpoint with cached progress exists; not load-tested |
+| 5 | Photo update jumps the bulk run | **Pass** | v2 ready while bulk at ~15–50%; old QR invalid; nobody else regenerated |
+| 6 | Card status during generation | **Pass** | 3,000 concurrent status checks, 0 errors, generation kept going |
 | 7 | Upload breaks and resumes; duplicate batch | **Pass** | Resume sent only the missing half; duplicate batch stored nothing |
-| 8 | Unreadable sheets to people; scoring waits only when it must | **Pass (via 16)** | Review queue + manual read API; readiness blocks publication |
-| 9 | Objections paid and refunded exactly once | **Not done** | Payment orders already support `purpose = OBJECTION:<id>`; flow not built |
+| 8 | Unreadable sheets to people; scoring waits only when it must | **Pass** | Readable sheets scored at once; publication waited only for the review queue |
+| 9 | Objections paid and refunded exactly once | **Pass** | 240 objections, 192 upheld and refunded once (decision events replayed), 48 rejected, none refunded; repeat objection not charged |
 | 10 | Revised key: re-score, re-normalise, explain | **Pass** | Candidate sees q10, 20, 30 (changed) and 40 (dropped) |
 | 11 | Scoring worker crash during re-score | **Pass** | Worker killed mid-run; every sheet scored exactly once |
 | 12 | Results at the minute; lookups without scoring | **Pass** | 20/20 hidden at T−2s, visible at T; 403 cross-candidate. Stopping scoring is a manual step (README) |
-| 13 | 9 lakh SMS with silent drops | **Not done** | Design in section 7 |
-| 14 | Corrected revision, departments notified | **Partial** | Revisions + history built; department notification not built |
-| 15 | Late, out-of-order attendance | **Not done** | |
+| 13 | SMS 100/s with silent drops; reach everyone; no duplicates | **Pass** | 1,500 notified in 36 s; the 41 silent drops recovered via WhatsApp; worker killed mid-run; 0 duplicates |
+| 14 | Corrected revision, departments notified, one down for a day | **Pass** | 1,481 ranks changed; 8 departments notified; the down one delivered after 6 attempts across a (virtual) day; pull API works |
+| 15 | Late, out-of-order attendance | **Pass** | Stale and repeated records ignored; 3 absent candidates' sheets flagged, not scored; others publish |
 | 16 | Corrupt image does not block | **Pass** | 3 corrupt flagged + alerted; everything else processed; rescans recovered |
-| 17 | Event shape change, old and new side by side | **Partial** | Versioned envelope + upcasters + "newer than I understand → leave pending"; no live demo |
+| 17 | Event shape change, old and new side by side | **Pass** | v1 and v2 replicas in one group; each compatible event handled once; breaking v3 left pending |
 | 18 | Merit list deleted and rebuilt | **Pass** | Rebuilt from event history; SHA-256 identical |
 
 Also covered: property test over 150 random worlds and random cancellation sequences (invariants 2 and 3), and unit tests for scoring, normalisation and rounding.
 
 ---
 
-## 7. Known gaps, bugs and how I would close them
+## 7. Known gaps, bugs and limitations
 
-- **Notifications (S13).** Design: `notifications` table keyed `(candidate, notification, channel)` unique, so a duplicate per channel is impossible. SMS queue rate-limited at 100/s (BullMQ limiter). Delivery receipts are matched; anything with no receipt after N minutes goes to WhatsApp once. Late WhatsApp receipts only update status. "At least one channel" is checked by a sweep, with the portal as the final fallback.
-- **Department webhooks (S14).** Design: per-department outbox with HMAC-signed payloads, exponential retry for up to 7 days, and a pull endpoint `GET /departments/:id/changes?since=` so a department that was down can catch up.
-- **Objections (S9).** Reuse the payment order flow with purpose `OBJECTION:<id>`. When a key version upholds an objection, insert a refund keyed by the objection id (unique), so it is refunded exactly once.
-- **Attendance (S15).** Attendance events carry a per-centre sequence number. Scoring holds a sheet for a candidate marked absent as `FLAGGED`, and late records are applied by sequence number, not arrival order.
-- The hub simulator keeps state in memory. Restarting it loses its "good originals" for rescans. Fine for a simulator.
-- Demo-grade auth: candidates log in with application number + DOB, and staff use fixed demo passwords.
-- Results lookups use one SQL query per uncached revision row. Fine at 4,000 req/s per process (operations.md), but a CDN or edge cache of the immutable rows would be the next step.
-
----
+- **Scale is demonstrated scaled down.** Scenarios run with 1,500 candidates by default (`--n` raises it). The allocator is tested at 9 lakh. Other full-scale numbers in operations.md are estimates from measured rates.
+- **Selection to departments is a stand-in** (D18): merit order dealt round-robin, not real post preferences.
+- **The OMR "image" is simulated**: bytes with a header and JSON, not a real scan. The reading step is isolated in `readSheet()`, which is where a real OMR engine would plug in.
+- **Demo-grade auth**: candidates log in with application number + DOB; staff use fixed demo passwords.
+- **The hub simulator keeps state in memory.** Restarting it loses its "good originals" for rescans. Fine for a simulator.
+- **The live demo runs in one process** (`src/allinone.ts`) to fit a free 512 MB instance, with chaos kills disabled there. Worker kills are shown with docker compose and in CI.
+- **Objection decisions use the first FINAL key per shift.** A second FINAL key does not re-decide objections (a deliberate choice: a refund, once made, stays made).
+- Result lookups do one SQL query per uncached revision row. That's fine at ~6,000 req/s per process (operations.md), but an edge cache of the immutable rows would be the next step.
 
 ## 8. Where I used AI and how I checked it
 

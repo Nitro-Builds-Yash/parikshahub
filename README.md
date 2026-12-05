@@ -16,7 +16,7 @@ git clone https://github.com/Nitro-Builds-Yash/parikshahub && cd parikshahub
 docker compose up -d --build --wait
 ```
 
-That starts Postgres, Redis, RustFS (S3), 4 services, 4 workers, the simulators and the web UI.
+That starts Postgres, Redis, RustFS (S3), 5 services, 5 workers, the simulators (payment gateway, scanning hubs, SMS, WhatsApp, departments) and the web UI.
 Open **http://localhost:8080**.
 
 | Component | Port | Notes |
@@ -26,6 +26,7 @@ Open **http://localhost:8080**.
 | allocation-api | 3002 | centres, allocation, admit cards, QR check |
 | scoring-api | 3003 | scan ingestion, review queue, answer keys, publication |
 | results-api | 3004 | result lookups, merit list |
+| notifications-api | 3005 | SMS/WhatsApp receipts, department pull API |
 | simulators | 4000 | payment gateway, scanning hubs, virtual clock |
 | RustFS console | 9001 | minioadmin / minioadmin |
 
@@ -40,7 +41,7 @@ Open **http://localhost:8080**.
 | Department | `department` / `department-demo` |
 | Candidate | application number + date of birth. "Seed applicants" on the staff screen prints a few (`sampleLogins`) |
 
-The staff screen walks through the whole flow in order: seed → allocate → upload sheets → keys → publish.
+The staff screen ("exam control room") shows the live pipeline, applications to notifications, with each stage's buttons. Its fault switches make the gateway, SMS vendor or a department misbehave, or kill a worker, so you can watch the invariants hold. Candidates see their journey as a row of OMR bubbles, and their result as their own answer sheet, with the questions the final key changed circled.
 
 ## Tests, scenarios, load test
 

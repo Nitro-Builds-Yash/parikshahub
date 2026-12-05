@@ -20,14 +20,16 @@ Every event has the same envelope (`src/shared/events.ts`):
 
 | Event | v | Producer | Consumers | Data |
 |---|---|---|---|---|
-| `applicant.ready` | 1 | registration | allocation, scoring | applicantId, name, dob, districtPrefs[3], needsGroundFloor, needsScribe, appliedAt, photoKey, photoVersion. Emitted once, when the fee is PAID or WAIVED |
+| `applicant.ready` | 2 (minReader 1) | registration | allocation, scoring, notifications | applicantId, name, dob, districtPrefs[3], needsGroundFloor, needsScribe, appliedAt, photoKey, photoVersion; v2 adds phone, email. Emitted once, when the fee is PAID or WAIVED. Upcaster v1→v2 sets phone/email null |
 | `applicant.photo_updated` | 1 | registration | allocation | applicantId, photoKey, photoVersion |
-| `payment.confirmed` | 1 | registration | (audit) | applicantId, orderId, purpose, txnId, amountPaise |
+| `payment.confirmed` | 1 | registration | scoring (objections) | applicantId, orderId, purpose, txnId, amountPaise |
 | `refund.issued` | 1 | registration | (audit) | applicantId, orderId, txnId, refundId, reason |
 | `allocation.activated` | 1 | allocation | (audit) | runId, kind (FULL / CANCELLATION), outputHash, allocated |
-| `admit_card.issued` | 1 | allocation | (notifications, not built) | candidateId, version, centreId, shift |
+| `admit_card.issued` | 1 | allocation | notifications (version ≥ 2: "your card was reissued") | candidateId, version, centreId, shift |
 | `answer_key.published` | 1 | scoring | (audit) | shift, keyId, version, stage |
 | `results.snapshot_ready` | 1 | scoring | results | publicationId, normVersion, publishAt, reason, objectKey, sha256, rows. The rows are in the snapshot file in object storage |
+| `results.revision_published` | 1 | results (at the publication minute) | notifications | revision, reason, publishAt, notifyKey + sha256 (file: candidates whose result changed, department selection diffs), candidates, departments |
+| `objection.decided` | 1 | scoring (when a FINAL key is published) | registration | applicantId, orderId, shift, question, upheld, keyVersion. Registration refunds upheld ones, once |
 | `alert.raised` | 1 | scoring | (ops) | kind (`corrupt_sheet`, `sheet_conflict`), message, ref |
 
 ## Work queues (BullMQ)
@@ -41,10 +43,20 @@ Defaults for every queue: 5 attempts, exponential back-off from 1 s, stalled-job
 | `allocation` | `run` | — | allocation-api | a run executes only from `QUEUED`; assignments inserted with `on conflict do nothing` |
 | `admit-cards` | `plan`, `batch` (50 candidates), `single`, `sweep` | `single`/`sweep` **1** (urgent), `plan` 5, `batch` **10** (bulk) | allocation | card fingerprint (seat, photo version); PK `(candidate, version)` |
 | `scoring` | `read`, `score` (500 sheets), `rescore-plan`, `publish` | `read` 5, `score` 10 | scoring | `marks` PK `(serial, key_id)`; reads `on conflict do nothing` |
+| `notify-plan` | `revision` | — | notifications (after commit) | notifications unique on (candidate, kind, ref) |
+| `notify-sms` | `send` | — (limiter: **100/s**) | notifications | deliveries PK (notification, channel); QUEUED→SENDING compare-and-set; a retry after a crash asks the vendor by reference instead of resending |
+| `notify-whatsapp` | `send` | — | fallback sweep | same as SMS |
+| `notify-sweep` | `fallback` (every 5 s), `departments` (every 3 s) | — | notifications | fallback inserts WhatsApp delivery once per notification; department messages unique (department, revision) |
 | `dead-letter` | `dead` | — | any worker | for people |
 
 **Back-pressure.** Producers only add jobs, and workers pull at their own concurrency (`CARD_CONCURRENCY`, `SCORING_CONCURRENCY`). When a downstream slows, jobs wait in Redis instead of being lost or pushed onto the downstream. Bulk runs are planned as many small jobs, so one slow batch never holds up the rest.
 
-## How a department verifies a notification (designed, not built)
+## How a department verifies a notification
 
-Each department gets a secret. Every notification is `POST`ed with the header `x-signature: hex(HMAC-SHA256(secret, timestamp + "." + body))` and `x-timestamp`. The department recomputes the HMAC, rejects a timestamp older than 5 minutes, and dedupes on the `id` in the body. The gateway callbacks in this repo use the same HMAC scheme (`src/shared/crypto.ts`).
+Each department has a secret (`HMAC-SHA256(DEPT_SECRET, departmentId)` in this demo; issued out of band in real life). Every notification is a `POST` to the department's endpoint with:
+
+- `x-timestamp`: milliseconds since epoch
+- `x-signature`: `hex(HMAC-SHA256(secret, timestamp + "." + rawBody))`
+- body: `{ id, department, revision, reason, selected[], added[], removed[] }`
+
+The department recomputes the HMAC over the raw body, rejects a timestamp more than 5 minutes old, and dedupes on `id`. We retry every non-2xx with back-off (30 s doubling, max 1 h) until it succeeds. A department that was down can also pull everything since a revision: `GET /departments/:id/messages?since=<revision>`. The department simulator (`src/simulators/messaging.ts`) implements exactly this check.
