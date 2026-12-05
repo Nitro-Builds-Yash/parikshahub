@@ -1,0 +1,200 @@
+# ParikshaHub: solution document
+
+Athota Yashwanth, take-home for Algohire, December 2026.
+
+This document covers the requirements I derived from the brief, the conflicts I found and what I decided, the architecture, the key decisions as short records, which scenarios pass, known limitations, and how I used AI.
+
+---
+
+## 1. What I built first, and why
+
+The brief rewards correctness under failure first. So I built the **spine** before any breadth: a transactional outbox, an idempotent event consumer, and a database where invariants are **constraints**, not `if` statements. Then I added the parts that move money, seats and marks. Notifications (SMS/WhatsApp), objections and department webhooks were deliberately left for last, and are not done (section 7).
+
+Order of work: shared core → payments (S1) → allocation and admit cards (S2–S5) → ingestion and scoring (S7, S10, S11, S16) → results read model (S12, S18) → scenario runner, property tests, load test → docs.
+
+---
+
+## 2. Requirements I derived
+
+| # | Requirement | Where it comes from | How it is met |
+|---|---|---|---|
+| R1 | Retrying a payment never starts a second charge | Finance: "gateway times out" | One order per (applicant, purpose); order id is the gateway idempotency key; a timed-out charge is **never retried**, only status-queried |
+| R2 | Gateway truth is reconciled, not trusted from one channel | Finance: callback and status query disagree | Reconciler polls PENDING orders; settlement sweep reads the gateway's capture report |
+| R3 | A double capture is refunded exactly once | Invariant 1 | `refunds.txn_id` is unique; refund job is idempotent at the gateway by refund id |
+| R4 | Seat capacity cannot be exceeded even by a buggy process | Invariant 2 | Seats are rows; an assignment points to a seat; `(run, seat)` and `(run, candidate)` are unique |
+| R5 | Allocation is a pure function of its input | Controller: "same result" | Pure `allocate()`; input and output hashes stored per run; VERIFY runs compare them |
+| R6 | A centre cancellation moves only its candidates | Controller + S3 | A derived run: everyone else keeps their exact seat; moved candidates keep their shift where possible |
+| R7 | Admit cards are versioned; old versions are invalid everywhere | Invariant 8, old-photo incident | Card fingerprint = (seat, photo version); new version invalidates older ones in the same transaction; QR reads that table |
+| R8 | Urgent card work never waits behind bulk work | S5, Priorities | BullMQ priority 1 vs 10, bulk split into 50-card jobs |
+| R9 | A sheet is identified by its printed serial; its image is stored once | Invariant 4, scanning agency | `sheets.serial` primary key; images content-addressed by SHA-256 |
+| R10 | Uploads are resumable at sheet granularity | Scanning agency: "uploads break halfway" | Manifest first, then per-sheet PUT; `GET batch` returns what is missing |
+| R11 | Answer keys and normalisation are data with versions | Architecture section | `keys(shift, version, stage)`, `norm_runs`; every mark row names its key |
+| R12 | Every published mark is traceable | Invariant 5 | Each result row carries sheet serial + SHA-256, key version, normalisation version |
+| R13 | Publication is gated on completeness | Invariant 6, last year's 3rd-shift key | `readiness()` blocks unless every shift's latest key is FINAL and every sheet is scored against it |
+| R14 | Results are served by something that does not depend on scoring | S12, IT cell outage | Results service imports immutable snapshots into its own read model |
+| R15 | Nobody sees a result before the minute; everyone sees it at the minute | Chairman | Visibility is a per-request comparison with a shared clock; no pre-warming of caches that could leak |
+| R16 | Corrections are new numbered revisions, never edits | Invariant 7 | `results.revisions`; lookups return the full revision history with reasons |
+| R17 | Time is controllable | Architecture section | Shared virtual clock (offset in Redis) used by every service |
+| R18 | One trace id across request, job and event | Architecture section | `x-trace-id` → `job.data._trace` → `envelope.traceId`, logged on every line |
+
+---
+
+## 3. Conflicts and open questions, and what I decided
+
+1. **"A published result must never be wrong" vs. "if we ever correct one…"** (Chairman). Both hold if a result is never *edited*. A correction is a new revision with a reason, visible to the candidate (R16). Nothing is overwritten.
+
+2. **"Same data, same result" vs. "a centre cancels three days before"** (Controller). Re-running the full allocation after a cancellation would reshuffle thousands of people. Decision: determinism means *the same inputs and the same sequence of recorded changes give the same result*. A cancellation produces a **derived run** from the active run, and that is deterministic too (property-tested).
+
+3. **Accessibility vs. "seats by preference, then application time".** If ground-floor seats go first-come-first-served, a late accessible applicant may find none left. Decision **D4**: accessible candidates are placed first, still honouring their own preference order. Others use upper-floor seats first.
+
+4. **Callback vs. status query disagree** (Finance). Decision **D5**: `SUCCESS` from either source is final, because money moved. `FAILED` is only believed from the status query. A capture with no callback at all is caught by the settlement sweep.
+
+5. **What if a candidate cannot be seated in any of their 3 districts?** The brief is silent. Decision **D6**: never silently seat them elsewhere. They are reported as unallocated on the run for the controller to decide.
+
+6. **When must scoring wait for unreadable sheets?** (S8). Decision **D12**: raw scoring never waits. Each readable sheet is scored as it arrives. **Normalisation and publication must wait**, because a shift's mean and SD depend on every sheet in it. `readiness()` lists exactly what is blocking.
+
+7. **Two correct answers / dropped question** (Experts). Any accepted answer scores +1. A dropped question gives **every** candidate +1, including blanks and wrong answers, as the brief says.
+
+8. **More than one bubble filled on a question.** Not covered by the brief. Decision **D7**: treated as wrong (−0.25), shown as `M` in the breakdown.
+
+9. **Normalisation edge cases.** Not covered by the brief. Decision **D8**: population SD; a shift with SD 0 gets the overall mean; rounding half away from zero; ranking uses the rounded mark (the brief ranks "by normalised marks", which are defined as rounded).
+
+10. **Tie after normalised mark, wrong answers and DOB.** Decision **D9**: those candidates share a rank. Candidate id fixes the listing order so the merit list is reproducible.
+
+11. **QR "anyone can check" vs. invariant 10 (no one sees another's personal details).** Decision: the public check shows valid/invalid, centre, shift, seat and a masked name. No photo, DOB or contact details.
+
+12. **Chairman "go live at the minute, for everyone" vs. IT "20 lakh visitors in the first hour".** Data is imported before the minute (so there's no thundering herd on import), but visibility is decided per request against the shared clock. Rows of a revision are immutable, so they are cached safely once visible.
+
+13. **Recruiting departments "know at once even if our server was down"** and **SMS 2% silent drops**. Designs are in section 7. Not implemented.
+
+Open questions I would ask the board: should accessibility override preference order (D4)? Who approves a centre move outside a candidate's 3 districts (D6)? Is a candidate with an unreadable sheet allowed to be published as "withheld" so the rest can publish, or must everything wait (currently everything waits, per invariant 6)?
+
+---
+
+## 4. Architecture
+
+```mermaid
+flowchart LR
+  subgraph Edge
+    W[web: React UI + /api router]
+  end
+  subgraph Services
+    R[registration\napplicants, payments]
+    A[allocation\ncentres, seats, admit cards]
+    S[scoring\nsheets, keys, marks, normalisation]
+    RS[results\nread model]
+  end
+  subgraph Workers
+    RW[registration-worker\nreconcile, settle, refund]
+    AW[allocation-worker\nallocate, cards]
+    SW[scoring-worker\nread, score, publish]
+    RSW[results-worker\nimport snapshots]
+  end
+  PG[(Postgres\none schema per service)]
+  RD[(Redis\nstreams = events\nBullMQ = queues\nclock)]
+  S3[(S3: RustFS\nphotos, sheets,\ncards, snapshots)]
+  SIM[simulators\ngateway, hubs, clock]
+  W --> R & A & S & RS
+  R & A & S & RS --- PG
+  RW & AW & SW & RSW --- PG
+  R -. outbox .-> RD
+  RD -. applicant.ready .-> AW & SW
+  SW -. results.snapshot_ready .-> RSW
+  AW & SW & RW <--> RD
+  A & S & RS & AW & SW & RSW --- S3
+  R <--> SIM
+  SIM -->|sheet uploads| S
+```
+
+**Services and what each owns** (a service never reads another's schema):
+
+| Service | Owns (schema) | Publishes | Consumes | Workers / queues |
+|---|---|---|---|---|
+| registration | applicants, payment orders, gateway txns, refunds | `applicant.ready`, `applicant.photo_updated`, `payment.confirmed`, `refund.issued` | — | `registration-reconcile` (sweep every 10 s, settlements every 15 s), `registration-refunds` |
+| allocation | candidates (copy), centres, seats, runs, assignments, admit cards | `allocation.activated`, `admit_card.issued` | `applicant.ready`, `applicant.photo_updated` | `allocation` (runs, concurrency 1), `admit-cards` (bulk 10 / urgent 1, dirty sweep) |
+| scoring | candidates (dob), batches, sheets, reads, keys, marks, norm runs, publications | `answer_key.published`, `results.snapshot_ready`, `alert.raised` | `applicant.ready` | `scoring` (read, score, rescore-plan, publish) |
+| results | revisions, result rows | — | `results.snapshot_ready` | consumer only |
+
+**Why these boundaries.** Each boundary follows a hand-over in the real process, with a different owner and load profile: money (finance), seats and cards (controller), sheets and marks (scanning agency + experts), and the public result-day read path (IT). The results service is split out so result day can scale and survive on its own. Workers are separate containers from their APIs, so each scales and dies independently.
+
+**How data crosses boundaries.** Small facts go as events (`applicant.ready`). Big immutable data goes as a **file in object storage plus an event that points to it, with its SHA-256** (`results.snapshot_ready`). That's how the results service gets 9 lakh rows without reading scoring's database.
+
+---
+
+## 5. Decision records
+
+**D1: Broker: Redis Streams for events, BullMQ for work queues.**
+Context: Redis is already required (cache). Need fan-out events with consumer groups, plus job queues with priorities, retries, back-off, a DLQ, stalled-job recovery and rate limiting. Options: RabbitMQ (good queues, priorities, DLX), Kafka (overkill to operate for 40 departments and 30 hubs), Redis. Decision: Redis Streams + BullMQ, with AOF persistence. One fewer moving part, and BullMQ gives every queue feature the brief lists out of the box. Risk: Redis durability. Mitigated because **Postgres is the source of truth**. Every event is in an outbox table that is never deleted, and every job is re-derivable by a sweeper from DB state.
+
+**D2: Transactional outbox + inbox.**
+A state change and its event are written in one DB transaction. A relay publishes outbox rows (`FOR UPDATE SKIP LOCKED`, safe with several replicas). It may publish twice, and the consumer dedupes on `(event_id, consumer)` in the same transaction as its own state change. Jobs are enqueued **after commit only**, and a sweeper re-finds anything a crash dropped (refunds, dirty cards, pending orders).
+
+**D3: One Postgres server, one schema per service.** Cheap to run, and the boundary is still real: each service has its own migrations (Drizzle, `drizzle/<service>`) and only touches its own schema. Splitting a schema onto its own server is a connection-string change.
+
+**D4: Accessibility-first allocation.** See conflict 3.
+
+**D5: Gateway truth.** See conflict 4. Also: a timed-out charge is never retried. The order stays `PENDING` until the status query or a callback decides.
+
+**D10: Results by snapshot + read model.** Publication writes one JSON-lines file per normalisation version to object storage and emits its key and SHA-256. The results worker verifies the checksum and imports it atomically as revision N. The read model can be rebuilt from the event history (S18).
+
+**D11: Sheet identity and rescans.** Identity is the printed serial number. Same serial + same bytes = duplicate, ignored. Same serial + different bytes = conflict, alerted. Exception: if the stored image was corrupt, the new image replaces it as a **rescan**, and the old one is kept and recorded.
+
+**D13: Cancellation as a derived run.** See conflict 2. Moved candidates keep their shift when any seat in their preferred districts allows it (tested: 44/44 kept their shift in S3).
+
+**D14: Fault injection by an explicit chaos switch.** `SET chaos:kill:<service> 1` makes that process exit 137 mid-work. Compose restarts it. Used by the scenario runner so worker kills are automated and repeatable. Disabled unless `CHAOS_ENABLED=1`.
+
+**D15: Virtual clock.** A single offset in Redis, refreshed every 250 ms by every service. The simulators expose `POST /control/clock` (controller token required).
+
+**D16: Admit card versions by fingerprint.** A card is current if its (seat, photo version) matches the candidate's. Re-running a batch skips current cards. A crashed `GENERATING` row is finished under the same version, so there are no gaps and no duplicates.
+
+---
+
+## 6. Scenario status
+
+Run with `docker compose run --rm tests npm run scenario -- all --seed 42`. Every run starts from a clean slate, injects faults, then checks invariants I1–I8.
+
+| # | Scenario | Status | Evidence |
+|---|---|---|---|
+| 1 | Gateway timeout, duplicate + late callback | **Pass** | 1 capture, 1 event; forced double capture refunded once |
+| 2 | Allocation at scale, accessibility, identical re-run | **Pass** | Re-run `VERIFIED` (same input + output hash). Pure allocator: 9 lakh in 1.3 s |
+| 3 | Centre cancels; minimal moves; cards reissued | **Pass (no notification)** | 44 moved, 1,456 untouched, v2 cards, old QR invalid. Notification not built |
+| 4 | Card generation, worker killed halfway | **Pass** | All cards version 1, none missing |
+| 5 | Photo update jumps the bulk run | **Pass** | v2 ready while bulk at ~50%; old QR invalid; nobody else regenerated |
+| 6 | Card status during generation | **Partial** | Status endpoint with cached progress exists; not load-tested |
+| 7 | Upload breaks and resumes; duplicate batch | **Pass** | Resume sent only the missing half; duplicate batch stored nothing |
+| 8 | Unreadable sheets to people; scoring waits only when it must | **Pass (via 16)** | Review queue + manual read API; readiness blocks publication |
+| 9 | Objections paid and refunded exactly once | **Not done** | Payment orders already support `purpose = OBJECTION:<id>`; flow not built |
+| 10 | Revised key: re-score, re-normalise, explain | **Pass** | Candidate sees q10, 20, 30 (changed) and 40 (dropped) |
+| 11 | Scoring worker crash during re-score | **Pass** | Worker killed mid-run; every sheet scored exactly once |
+| 12 | Results at the minute; lookups without scoring | **Pass** | 20/20 hidden at T−2s, visible at T; 403 cross-candidate. Stopping scoring is a manual step (README) |
+| 13 | 9 lakh SMS with silent drops | **Not done** | Design in section 7 |
+| 14 | Corrected revision, departments notified | **Partial** | Revisions + history built; department notification not built |
+| 15 | Late, out-of-order attendance | **Not done** | |
+| 16 | Corrupt image does not block | **Pass** | 3 corrupt flagged + alerted; everything else processed; rescans recovered |
+| 17 | Event shape change, old and new side by side | **Partial** | Versioned envelope + upcasters + "newer than I understand → leave pending"; no live demo |
+| 18 | Merit list deleted and rebuilt | **Pass** | Rebuilt from event history; SHA-256 identical |
+
+Also covered: property test over 150 random worlds and random cancellation sequences (invariants 2 and 3), and unit tests for scoring, normalisation and rounding.
+
+---
+
+## 7. Known gaps, bugs and how I would close them
+
+- **Notifications (S13).** Design: `notifications` table keyed `(candidate, notification, channel)` unique, so a duplicate per channel is impossible. SMS queue rate-limited at 100/s (BullMQ limiter). Delivery receipts are matched; anything with no receipt after N minutes goes to WhatsApp once. Late WhatsApp receipts only update status. "At least one channel" is checked by a sweep, with the portal as the final fallback.
+- **Department webhooks (S14).** Design: per-department outbox with HMAC-signed payloads, exponential retry for up to 7 days, and a pull endpoint `GET /departments/:id/changes?since=` so a department that was down can catch up.
+- **Objections (S9).** Reuse the payment order flow with purpose `OBJECTION:<id>`. When a key version upholds an objection, insert a refund keyed by the objection id (unique), so it is refunded exactly once.
+- **Attendance (S15).** Attendance events carry a per-centre sequence number. Scoring holds a sheet for a candidate marked absent as `FLAGGED`, and late records are applied by sequence number, not arrival order.
+- The hub simulator keeps state in memory. Restarting it loses its "good originals" for rescans. Fine for a simulator.
+- Demo-grade auth: candidates log in with application number + DOB, and staff use fixed demo passwords.
+- Results lookups use one SQL query per uncached revision row. Fine at 4,000 req/s per process (operations.md), but a CDN or edge cache of the immutable rows would be the next step.
+
+---
+
+## 8. Where I used AI and how I checked it
+
+I used Claude (Anthropic) as a pair programmer for scaffolding, the first draft of most modules, and these docs. How I checked its output:
+
+- **Every invariant is enforced by a database constraint**, so a wrong line of application code fails loudly instead of corrupting data.
+- **Scenario runner + invariant checks** against the running system, with real fault injection (gateway faults, broken uploads, killed workers). Several bugs were found this way and fixed: BullMQ rejecting `:` in job ids, Postgres arrays being sent as tuples, a corrupt photo stalling card generation, and a refund job being enqueued inside a transaction that could roll back.
+- **Property tests** (fast-check) for allocation and cancellation, and unit tests for the scoring arithmetic against hand-computed values.
+- I read and can explain every file. Design choices (D1–D16) were discussed and decided before the code.

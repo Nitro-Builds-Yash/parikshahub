@@ -1,0 +1,159 @@
+openapi: 3.0.3
+info:
+  title: ParikshaHub
+  version: "1.0"
+  description: |
+    All endpoints are reachable through the edge at `/api/<service>/...` (e.g. `/api/registration/auth/staff`)
+    or directly on each service's port. Every response carries `x-trace-id`; send one to correlate.
+    Auth is a bearer JWT from `/auth/candidate` or `/auth/staff`. Candidates can only read their own data.
+servers:
+  - url: http://localhost:8080/api
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Error: { type: object, properties: { error: { type: string }, traceId: { type: string } } }
+    KeyItem:
+      type: object
+      required: [q, accept]
+      properties: { q: { type: integer, minimum: 1, maximum: 150 }, accept: { type: array, items: { enum: [A, B, C, D] } }, dropped: { type: boolean } }
+    BatchStatus:
+      type: object
+      properties: { hubId: { type: string }, batchId: { type: string }, total: { type: integer }, received: { type: integer }, missing: { type: array, items: { type: string } } }
+security: [{ bearer: [] }]
+paths:
+  /registration/applicants:
+    post:
+      summary: Apply. Fee-waived applicants become ready at once; others after payment.
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, dob, email, phone, districtPrefs]
+              properties:
+                name: { type: string }
+                dob: { type: string, format: date }
+                email: { type: string }
+                phone: { type: string }
+                districtPrefs: { type: array, items: { type: string }, minItems: 3, maxItems: 3 }
+                needsGroundFloor: { type: boolean }
+                needsScribe: { type: boolean }
+                feeWaiver: { type: boolean }
+      responses: { "201": { description: "{ applicantId, token }" } }
+  /registration/auth/candidate:
+    post:
+      summary: Candidate login (application number + date of birth)
+      security: []
+      requestBody: { content: { application/json: { schema: { type: object, properties: { applicantId: { type: string }, dob: { type: string } } } } } }
+      responses: { "200": { description: "{ token }" }, "401": { description: invalid } }
+  /registration/auth/staff:
+    post:
+      summary: Staff login (controller, expert, hub, finance, department)
+      security: []
+      requestBody: { content: { application/json: { schema: { type: object, properties: { username: { type: string }, password: { type: string } } } } } }
+      responses: { "200": { description: "{ token }" } }
+  /registration/applicants/{id}:
+    get: { summary: Own application, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: application }, "403": { description: not yours } } }
+  /registration/applicants/{id}/fee/pay:
+    post:
+      summary: Pay the ₹500 exam fee. Safe to call repeatedly; never charges twice.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: "PAID or WAIVED" }
+        "202": { description: "PENDING: gateway outcome unknown yet; reconciler will settle it" }
+  /registration/applicants/{id}/photo:
+    put:
+      summary: Replace photo (PNG/JPEG, base64). Triggers an urgent admit-card reissue.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { imageBase64: { type: string } } } } } }
+      responses: { "200": { description: "{ photoVersion }" }, "400": { description: not an image } }
+  /registration/webhooks/gateway:
+    post:
+      summary: Payment gateway callback. HMAC-SHA256 of the raw JSON body in `x-signature`. Idempotent.
+      security: []
+      responses: { "200": { description: accepted }, "401": { description: bad signature } }
+  /registration/admin/seed:
+    post: { summary: "Controller: create N synthetic fee-waived applicants (demo/scenarios)", responses: { "200": { description: "{ created, sampleLogins }" } } }
+
+  /allocation/admin/centres/seed:
+    post: { summary: "Controller: create centres and their seats per shift", responses: { "200": { description: "{ centres, seats }" } } }
+  /allocation/admin/centres/{id}/cancel:
+    post:
+      summary: "Controller: cancel a centre; derives a run that moves only its candidates and reissues their cards"
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "202": { description: "{ runId }" } }
+  /allocation/admin/allocation/runs:
+    post:
+      summary: "Controller: run allocation. ACTIVATE makes it live; VERIFY re-runs and compares hashes with the active run."
+      requestBody: { content: { application/json: { schema: { type: object, properties: { mode: { enum: [ACTIVATE, VERIFY] } } } } } }
+      responses: { "202": { description: "{ runId }" } }
+  /allocation/admin/allocation/runs/{id}:
+    get: { summary: "Run status, input/output hashes, allocated, unallocated", parameters: [{ name: id, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: run } } }
+  /allocation/admin/assignments:
+    get: { summary: "Controller/hub: who sits where (active run)", parameters: [{ name: centreId, in: query, schema: { type: string } }], responses: { "200": { description: list } } }
+  /allocation/candidates/{id}/admit-card:
+    get:
+      summary: "Where is my admit card? NOT_ALLOCATED | QUEUED | GENERATING (with progress) | READY"
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: status } }
+  /allocation/candidates/{id}/admit-card/pdf:
+    get: { summary: Download current admit card, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: PDF, content: { application/pdf: {} } }, "404": { description: not ready } } }
+  /allocation/verify/{token}:
+    get:
+      summary: "Public QR check: valid/invalid, centre, shift, seat, masked name. Replaced cards show INVALID."
+      security: []
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: "{ valid, status, reason, centreId, shift, seatNo, name }" } }
+
+  /scoring/hubs/{hub}/batches:
+    post:
+      summary: "Hub: open (or re-open) a batch with its manifest. Idempotent on (hub, batchId). Returns what is missing."
+      parameters: [{ name: hub, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { batchId: { type: string }, sheets: { type: array, items: { type: object, properties: { serial: { type: string }, sha256: { type: string } } } } } } } } }
+      responses: { "200": { description: status, content: { application/json: { schema: { $ref: "#/components/schemas/BatchStatus" } } } } }
+  /scoring/hubs/{hub}/batches/{batch}:
+    get: { summary: "Hub: resume point (missing serials)", parameters: [{ name: hub, in: path, required: true, schema: { type: string } }, { name: batch, in: path, required: true, schema: { type: string } }], responses: { "200": { description: status } } }
+  /scoring/hubs/{hub}/batches/{batch}/sheets/{serial}:
+    put:
+      summary: "Hub: upload one sheet image (application/octet-stream). 201 new, 200 duplicate (no-op), 422 checksum mismatch."
+      parameters: [{ name: hub, in: path, required: true, schema: { type: string } }, { name: batch, in: path, required: true, schema: { type: string } }, { name: serial, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+      responses: { "201": { description: stored }, "200": { description: duplicate }, "422": { description: checksum mismatch } }
+  /scoring/admin/review-queue:
+    get: { summary: "Sheets needing a person (NEEDS_REVIEW, CORRUPT)", responses: { "200": { description: list } } }
+  /scoring/admin/review/{serial}:
+    post: { summary: "Record answers read by a person", parameters: [{ name: serial, in: path, required: true, schema: { type: string } }], responses: { "200": { description: scored } } }
+  /scoring/admin/keys:
+    post:
+      summary: "Expert: publish a new key version for a shift (PROVISIONAL or FINAL). Re-scores that shift."
+      requestBody: { content: { application/json: { schema: { type: object, properties: { shift: { type: integer }, stage: { enum: [PROVISIONAL, FINAL] }, reason: { type: string }, items: { type: array, items: { $ref: "#/components/schemas/KeyItem" } } } } } } }
+      responses: { "201": { description: "{ id, version }" } }
+    get: { summary: All key versions, responses: { "200": { description: list } } }
+  /scoring/admin/readiness:
+    get: { summary: "Can results be published? Lists every blocker.", responses: { "200": { description: "{ ready, blockers[] }" } } }
+  /scoring/admin/publications:
+    post:
+      summary: "Controller: publish results at an announced minute (409 unless ready)"
+      requestBody: { content: { application/json: { schema: { type: object, properties: { publishAt: { type: string, format: date-time }, reason: { type: string } } } } } }
+      responses: { "202": { description: queued }, "409": { description: blockers } }
+  /scoring/admin/candidates/{id}/lineage:
+    get: { summary: "Every mark for a candidate with sheet image hash, key version and per-question changes", parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: list } } }
+
+  /results/results/{candidateId}:
+    get:
+      summary: "Result lookup. 404 NOT_PUBLISHED before the announced minute. Includes revision history and provisional-vs-final explanation."
+      parameters: [{ name: candidateId, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: result }, "403": { description: not yours }, "404": { description: not published } }
+  /results/merit:
+    get: { summary: "Controller/department: merit list from latest visible revision", parameters: [{ name: limit, in: query, schema: { type: integer } }], responses: { "200": { description: list } } }
+
+  /simulators/control/clock:
+    post: { summary: "Controller: set the virtual clock ({ now: ISO } or { now: null } for real time)", responses: { "200": { description: ok } } }
+  /simulators/hub/run:
+    post: { summary: "Controller/hub: simulate a hub printing and uploading sheets, with faults { breakAfter, duplicateBatch, unreadable, corrupt }", responses: { "200": { description: summary } } }
+  /simulators/hub/resume:
+    post: { summary: "Resume a broken upload", responses: { "200": { description: summary } } }
+  /simulators/hub/rescan:
+    post: { summary: "Upload good rescans of corrupt sheets", responses: { "200": { description: summary } } }

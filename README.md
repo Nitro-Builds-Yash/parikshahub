@@ -1,0 +1,85 @@
+# ParikshaHub
+
+An exam platform for the (fictional) Saptagiri State Recruitment Board, covering application → fee → seat allocation → admit cards → answer-sheet scanning → scoring → normalisation → result publication. It is built so that the brief's invariants hold under retries, duplicates, crashes and restarts.
+
+- **Live URL:** _to be added_
+- **Walkthrough video:** _to be added_
+- **Docs:** [solution](docs/solution.md) · [events and queues](docs/events.md) · [OpenAPI](docs/openapi.yaml) · [operations](docs/operations.md)
+
+## Run it (only Docker needed)
+
+```bash
+git clone https://github.com/Nitro-Builds-Yash/parikshahub && cd parikshahub
+docker compose up -d --build --wait
+```
+
+That starts Postgres, Redis, RustFS (S3), 4 services, 4 workers, the simulators and the web UI.
+Open **http://localhost:8080**.
+
+| Component | Port | Notes |
+|---|---|---|
+| web (UI + `/api/<service>/…` router) | 8080 | the only port a browser needs |
+| registration-api | 3001 | applicants, payments, logins |
+| allocation-api | 3002 | centres, allocation, admit cards, QR check |
+| scoring-api | 3003 | scan ingestion, review queue, answer keys, publication |
+| results-api | 3004 | result lookups, merit list |
+| simulators | 4000 | payment gateway, scanning hubs, virtual clock |
+| RustFS console | 9001 | minioadmin / minioadmin |
+
+## Demo logins
+
+| Role | Login |
+|---|---|
+| Controller of examinations | `controller` / `controller-demo` |
+| Subject expert | `expert` / `expert-demo` |
+| Scanning hub | `hub` / `hub-demo` |
+| Finance | `finance` / `finance-demo` |
+| Department | `department` / `department-demo` |
+| Candidate | application number + date of birth. "Seed applicants" on the staff screen prints a few (`sampleLogins`) |
+
+The staff screen walks through the whole flow in order: seed → allocate → upload sheets → keys → publish.
+
+## Tests, scenarios, load test
+
+```bash
+docker compose run --rm tests npm test                                   # unit + property tests
+docker compose run --rm tests npm run scenario -- all --seed 42          # every scenario, then all invariants
+docker compose run --rm tests npm run scenario -- s04 s11 --seed 7 --n 3000
+docker compose run --rm tests npm run test:live                          # scenarios as vitest tests
+docker compose run --rm tests npm run load -- --n 3000 --duration 15     # result-lookup load test
+```
+
+Scenarios are seeded and repeatable. Each starts from a clean slate, injects its faults (gateway timeouts and duplicate callbacks, broken uploads, duplicate batches, corrupt images, killed workers), then checks invariants I1–I8 against the databases.
+
+The same runs on every push in GitHub Actions (`.github/workflows/ci.yml`), from a fresh clone.
+
+## Scale, kill, restart
+
+```bash
+docker compose up -d --scale scoring-worker=3 --scale allocation-worker=2   # more workers
+docker compose kill allocation-worker                                       # kill one; compose restarts it
+docker compose stop scoring-api scoring-worker                              # scenario 12: results still served
+docker compose exec redis redis-cli set chaos:kill:scoring-worker 1         # kill mid-job (what the runner does)
+docker compose logs -f allocation-worker | grep <trace-id>                  # follow one request across services
+```
+
+Every HTTP response carries `x-trace-id`. The same id is on every log line, job and event that request caused.
+
+## Rebuild the results read model from history (scenario 18)
+
+```bash
+docker compose run --rm tests npm run rebuild:results
+```
+
+## Layout
+
+```
+src/shared/         outbox, inbox consumer, queues, clock, tracing, auth, S3, events catalogue
+src/services/<svc>/ schema.ts (Drizzle), api.ts, worker.ts + domain logic
+src/simulators/     payment gateway + scanning hub simulators, clock control
+src/web/            edge server;  web/ = React + Vite UI
+drizzle/<svc>/      migrations per service schema
+scenarios/          runner, scenarios, invariant checks
+tests/              unit/property tests, live scenario tests
+load/               result-lookup load test
+```

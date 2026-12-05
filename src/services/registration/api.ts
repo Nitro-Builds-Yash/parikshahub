@@ -138,7 +138,9 @@ app.post("/admin/seed", auth("controller"), async (req, res) => {
     });
     created += n;
   }
-  res.json({ created });
+  // A few logins for the demo (staff-only endpoint).
+  const sample = (await db.execute(sql`select id, dob::text as dob from registration.applicants order by applied_at desc limit 3`)).rows;
+  res.json({ created, sampleLogins: sample });
 });
 
 app.get("/admin/applicants", auth("controller", "finance"), async (req, res) => {
