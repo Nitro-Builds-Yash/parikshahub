@@ -32,14 +32,16 @@ Open **http://localhost:8080**.
 
 ## Demo logins
 
-| Role | Login |
-|---|---|
-| Controller of examinations | `controller` / `controller-demo` |
-| Subject expert | `expert` / `expert-demo` |
-| Scanning hub | `hub` / `hub-demo` |
-| Finance | `finance` / `finance-demo` |
-| Department | `department` / `department-demo` |
-| Candidate | application number + date of birth. "Seed applicants" on the staff screen prints a few (`sampleLogins`) |
+| Role | Login | Lands on |
+|---|---|---|
+| Controller of examinations | `controller` / `controller-demo` | exam control room: whole pipeline, review queue, fault switches |
+| Subject expert | `expert` / `expert-demo` | answer key versions, publish provisional/final, objections by question |
+| Scanning hub | `hub` / `hub-demo` | broken/resumed and duplicate uploads, rescans, batch status |
+| Finance | `finance` / `finance-demo` | money collected and refunded, payments waiting on the bank |
+| Department | `department` / `department-demo` | signed selection notices per revision (DEPT-01 to DEPT-08), merit list |
+| Candidate | `APP0000001` / `1999-03-15` in the demo world; otherwise application number + date of birth ("Seed applicants" prints a few as `sampleLogins`) | fee, seat, admit card (with photo change), result, objections, messages |
+
+On the sign-in form, "Board staff" shows one button per staff role that fills in its demo login. The demo world includes 28 paid objections (16 upheld and refunded), so the finance and expert desks have real numbers.
 
 The staff screen ("exam control room") shows the live pipeline, applications to notifications, with each stage's buttons. Its fault switches make the gateway, SMS vendor or a department misbehave, or kill a worker, so you can watch the invariants hold. Candidates see their journey as a row of OMR bubbles, and their result as their own answer sheet, with the questions the final key changed circled.
 
