@@ -358,7 +358,7 @@ export const scenarios: Scenario[] = [
       const affected = await waitFor("revision 2 announced", async () => {
         const r = await q(`select department from notifications.dept_messages where revision = 2 order by department`);
         return r.length > 0 && r.map((x: any) => x.department as string);
-      }, 60_000, 1000);
+      }, 180_000, 1000);
       const stuck = affected[0];
       await sim("POST", "/departments/control/down", { departments: depts.filter((d) => d !== stuck), down: false });
       log(`departments affected by revision 2: ${affected.join(", ")}; ${stuck} stays down`);

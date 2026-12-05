@@ -25,7 +25,7 @@ subscribe({
         on conflict (candidate_id) do update set phone = coalesce(excluded.phone, notifications.recipients.phone), email = coalesce(excluded.email, notifications.recipients.email)`);
     },
     // Fan-out happens in a job after commit, so a crash mid-way just re-runs it.
-    "results.revision_published": async (_tx, e) => () => enqueue("notify-plan", "revision", e.data, { jobId: `revision:${e.data.revision}` }),
+    "results.revision_published": async (_tx, e) => () => enqueue("notify-plan", "revision", e.data, { jobId: `revision:${e.data.revision}:${e.data.sha256.slice(0, 12)}` }),
     // A reissued admit card (photo change, centre move) is notified once.
     "admit_card.issued": async (_tx, e) => {
       if (e.data.version < 2) return;
