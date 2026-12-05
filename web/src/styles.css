@@ -662,3 +662,16 @@ body:has(.verify-scene) .topbar { margin-bottom: -76px; }
   background-image: linear-gradient(180deg, #e9d9ff 0%, #a46ff0 45%, #6a2fb8 100%);
   filter: drop-shadow(0 12px 26px rgba(122, 63, 196, .45));
 }
+dl.kv { display: grid; grid-template-columns: 11rem 1fr; gap: 8px var(--s4); margin: 0; }
+dl.kv dt { color: var(--ink); font-weight: 700; font-size: 14px; }
+dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) { dl.kv { grid-template-columns: 1fr; } dl.kv dd { margin-bottom: 8px; } }
+.role-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: var(--s4); font-size: 14px; color: #cfc3e3; }
+.role-chips button { border: 1px solid rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .06); color: #fff; border-radius: 999px; padding: 4px 12px; cursor: pointer; font: inherit; }
+.role-chips button:hover { background: rgba(255, 255, 255, .14); }
+.role-chips button.on { background: var(--ink-bright); color: var(--night); border-color: var(--ink-bright); font-weight: 700; }
+.ops dl.kv dt { color: var(--ink-bright); }
+.ops .tag.ok { color: #6fe3b0; }
+.file-btn { position: relative; overflow: hidden; }
+.file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.file-btn:focus-within { outline: 3px solid var(--ballpoint); outline-offset: 2px; }

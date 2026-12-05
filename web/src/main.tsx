@@ -7,6 +7,7 @@ import "./styles.css";
 import { call, type Session } from "./api";
 import { Candidate } from "./Candidate";
 import { Staff } from "./Staff";
+import { Desk } from "./Desks";
 import { Verify } from "./Verify";
 import { RollGrid } from "./omr";
 import { BubbleCursor, Preloader, SplitWords, Marquee, ScrubText, useInView, useScrollVar, useTilt } from "./fx";
@@ -51,6 +52,14 @@ function Login({ onIn }: { onIn: (s: Session) => void }) {
                 <button className="btn" type="submit">Sign in</button>
                 <button type="button" className="btn ghost" onClick={() => { if (mode === "staff") { setA("controller"); setB("controller-demo"); } else if (demo?.candidate) { setA(demo.candidate.id); setB(demo.candidate.dob); } }}>Use the demo {mode === "staff" ? "staff" : "candidate"} login</button>
               </div>
+              {mode === "staff" && (
+                <div className="role-chips" role="group" aria-label="Demo staff logins">
+                  <span>Demo desks:</span>
+                  {[["controller", "Controller"], ["finance", "Finance"], ["expert", "Subject expert"], ["hub", "Scanning hub"], ["department", "Department"]].map(([u, l]) => (
+                    <button type="button" key={u} className={a === u ? "on" : ""} onClick={() => { setA(u); setB(`${u}-demo`); }}>{l}</button>
+                  ))}
+                </div>
+              )}
               {demo?.ready === false && <p className="note" style={{ marginTop: 12 }}>{demo.message ?? "Demo data is being prepared."}</p>}
             </form>
           </div>
@@ -96,12 +105,12 @@ function Unfold() {
         <div className="unfold-card">
           <div>
             <h2>Broken on purpose, every build.</h2>
-            <p>Each change runs the whole exam end to end and then breaks it: services killed mid-run, bank replies late, SMS vendors losing messages, a hub uploading the same sheet twice. Afterwards ten rules are checked against the data.</p>
+            <p>Each change runs the whole exam end to end and then breaks it: services killed mid-run, bank replies late, SMS vendors losing messages, a hub uploading the same sheet twice. Afterwards the ten invariants from the brief are checked.</p>
           </div>
           <ul className="proofs">
             <li><b>18</b><span>failure scenarios run end to end</span></li>
-            <li><b>10</b><span>rules checked after every scenario</span></li>
-            <li><b>1.3 s</b><span>to seat 9 lakh candidates, identically each time</span></li>
+            <li><b>10</b><span>invariants checked: nine against the data after every scenario, privacy through the API</span></li>
+            <li><b>1.3 s</b><span>to compute seats for 9 lakh candidates, identically each time</span></li>
           </ul>
         </div>
       </div>
@@ -136,7 +145,7 @@ function App() {
       </header>
       <div className={s && !verify && s.role !== "candidate" ? "ops" : ""}>
       <main>
-        {verify ? <Verify token={decodeURIComponent(verify)} /> : !s ? <Login onIn={setS} /> : s.role === "candidate" ? <Candidate s={s} /> : <Staff s={s} />}
+        {verify ? <Verify token={decodeURIComponent(verify)} /> : !s ? <Login onIn={setS} /> : s.role === "candidate" ? <Candidate s={s} /> : s.role === "controller" ? <Staff s={s} /> : <Desk s={s} />}
       </main>
       <footer className="foot" style={{ maxWidth: 1100, margin: "0 auto", padding: "16px 24px 48px" }}><span>Saptagiri State Recruitment Board is fictional, built for the Algohire assessment.</span><span>Results publish for everyone at the same minute.</span></footer>
       </div>

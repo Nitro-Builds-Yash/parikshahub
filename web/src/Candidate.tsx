@@ -108,6 +108,7 @@ function AdmitCard({ s, d, name }: { s: NonNullable<Session>; d: Data; name?: st
   const id = s.who;
   const card = d.card?.status;
   const [qr, setQr] = useState("");
+  const [photoMsg, setPhotoMsg] = useState("");
   useEffect(() => {
     if (d.card?.verifyToken) QRCode.toDataURL(`${location.origin}/verify/${d.card.verifyToken}`, { margin: 1, width: 280, color: { dark: "#231f2b", light: "#ffffff" } }).then(setQr);
   }, [d.card?.verifyToken]);
@@ -148,7 +149,18 @@ function AdmitCard({ s, d, name }: { s: NonNullable<Session>; d: Data; name?: st
             if (r.ok) window.open(URL.createObjectURL(await r.blob()));
           }}>Download admit card</button>
           <a className="btn ghost" href={`/verify/${d.card.verifyToken}`} target="_blank" rel="noreferrer">Check it like the gate officer</a>
+          <label className="btn ghost file-btn">
+            Change my photo
+            <input type="file" accept="image/png,image/jpeg" onChange={async (e) => {
+              const f = e.target.files?.[0]; if (!f) return;
+              const b64 = btoa(Array.from(new Uint8Array(await f.arrayBuffer()), (c) => String.fromCharCode(c)).join(""));
+              const r = await fetch(`/api/registration/applicants/${id}/photo`, { method: "PUT", headers: { "content-type": "application/json", authorization: `Bearer ${s.token}` }, body: JSON.stringify({ imageBase64: b64 }) });
+              setPhotoMsg(r.ok ? "Photo saved. Only your card is being made again, ahead of any bulk run; this page shows the new version when it is ready." : `Photo not saved: ${(await r.json().catch(() => ({})))?.error ?? r.status}`);
+              e.target.value = "";
+            }} />
+          </label>
         </div>
+        {photoMsg && <p className="note" role="status" style={{ marginTop: 8 }}>{photoMsg}</p>}
       </div>
       <div className="qr">{qr && <img src={qr} alt="QR code the gate officer scans" />}<div>Scan at the gate</div></div>
     </section>

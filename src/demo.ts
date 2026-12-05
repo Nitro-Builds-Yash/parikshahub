@@ -1,4 +1,4 @@
-import { reset, baseline, uploadAllSheets, publishKeys, waitScored, waitFor, one, api, staff, U } from "../scenarios/lib.js";
+import { reset, baseline, uploadAllSheets, publishKeys, waitScored, waitFor, one, q, api, staff, candidateToken, U } from "../scenarios/lib.js";
 import { redis } from "./shared/redis.js";
 import { log } from "./shared/logger.js";
 
@@ -13,6 +13,21 @@ export async function bootstrapDemo(n = Number(process.env.DEMO_N ?? 150)) {
   await uploadAllSheets(42);
   const prov = await publishKeys("PROVISIONAL");
   await waitScored(prov);
+  // A few shift-1 candidates (the demo candidate among them) object to the provisional key
+  // at Rs 100 a question, so the finance and expert desks and the candidate page have
+  // real money to show: Q10/Q20/Q30/Q40 will be upheld (refunded), Q55 rejected.
+  const objectors = (await q(`select a.candidate_id from allocation.runs r join allocation.assignments a on a.run_id = r.id join allocation.seats s on s.id = a.seat_id
+    where r.status = 'ACTIVE' and s.shift = 1 order by a.candidate_id limit 20`)).map((r: any) => r.candidate_id as string);
+  const QS = [10, 20, 30, 40, 55];
+  let filed = 0;
+  for (let i = 0; i < objectors.length; i++) {
+    const t = await candidateToken(objectors[i]);
+    for (const qn of new Set(i % 2 ? [QS[i % 5]] : [QS[i % 5], 55])) {
+      const r = await api("POST", `${U.registration}/applicants/${objectors[i]}/objections`, { shift: 1, question: qn }, t);
+      if (r.status < 300) filed++;
+    }
+  }
+  await waitFor("demo objections recorded", async () => (await one(`select count(*)::int n from scoring.objections`)).n >= filed, 120_000, 1000);
   const fin = await publishKeys("FINAL", (shift, items) => {
     if (shift !== 1) return;
     for (const q of [10, 20, 30]) items[q - 1].accept = [({ A: "B", B: "C", C: "D", D: "A" } as any)[items[q - 1].accept[0]]];
