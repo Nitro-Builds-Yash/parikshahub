@@ -79,4 +79,4 @@ app.get("/admin/candidates/:id/lineage", auth("controller"), async (req, res) =>
   res.json(out);
 });
 
-listen(app);
+listen(app, "scoring");

@@ -33,9 +33,12 @@ export class HttpError extends Error {
   }
 }
 
-export function listen(app: express.Express) {
+// `name` lets the all-in-one demo process give each service its own internal
+// port (PORT_REGISTRATION=3001 ...). In compose each service has its own PORT.
+export function listen(app: express.Express, name?: string) {
   finish(app);
-  app.listen(config.port, () => log.info({ port: config.port }, "listening"));
+  const port = Number((name && process.env[`PORT_${name.toUpperCase()}`]) || config.port);
+  app.listen(port, () => log.info({ port, name }, "listening"));
 }
 
 // Outbound HTTP that carries the trace ID and has a hard timeout.

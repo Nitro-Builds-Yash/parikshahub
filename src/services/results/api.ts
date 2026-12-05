@@ -81,4 +81,4 @@ app.get("/merit", auth("controller", "department"), async (req, res) => {
   res.json({ revision: rev, rows });
 });
 
-listen(app);
+listen(app, "results");

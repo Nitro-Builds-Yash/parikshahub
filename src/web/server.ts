@@ -39,6 +39,12 @@ app.use("/api/:svc", express.raw({ type: "*/*", limit: "20mb" }), async (req, re
     res.status(503).json({ error: `${req.params.svc} unavailable`, traceId });
   }
 });
+// Demo readiness (all-in-one mode rebuilds the demo world on boot).
+app.get("/demo-status", async (_req, res) => {
+  const { redis } = await import("../shared/redis.js");
+  const v = await redis().get("demo:status");
+  res.json(v ? (v === "building" ? { ready: false, message: "Demo data is being built (1-2 minutes after a cold start)" } : JSON.parse(v)) : { ready: false });
+});
 const dist = path.resolve("web/dist");
 app.use(express.static(dist));
 app.get(/.*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));

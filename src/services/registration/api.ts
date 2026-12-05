@@ -149,4 +149,4 @@ app.get("/admin/applicants", auth("controller", "finance"), async (req, res) => 
   res.json(rows);
 });
 
-listen(app);
+listen(app, "registration");

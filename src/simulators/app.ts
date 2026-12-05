@@ -22,4 +22,4 @@ app.post("/control/clock", async (req, res) => {
   res.json({ now: req.body?.now ?? "real time" });
 });
 
-listen(app);
+listen(app, "simulators");

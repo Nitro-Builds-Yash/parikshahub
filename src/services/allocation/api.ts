@@ -144,4 +144,4 @@ app.post("/admin/cards/:id/regenerate", auth("controller"), async (req, res) => 
   res.status(202).json({ queued: true });
 });
 
-listen(app);
+listen(app, "allocation");
