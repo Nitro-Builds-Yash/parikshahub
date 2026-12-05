@@ -6,7 +6,9 @@ import { log } from "./logger.js";
 import { streamKey, upcast, latestVersion, type Envelope, type EventType } from "./events.js";
 import { withTrace } from "./trace.js";
 
-export type Handler = (tx: Tx, env: Envelope<any>) => Promise<void>;
+// A handler runs inside the consumer's DB transaction. It may return an
+// "after commit" function, used to enqueue jobs only once the state is durable.
+export type Handler = (tx: Tx, env: Envelope<any>) => Promise<void | (() => Promise<unknown>)>;
 
 // Idempotent consumer on Redis Streams consumer groups.
 // - Each service has one group per stream; replicas share the group's work.
@@ -37,15 +39,16 @@ export function subscribe(opts: { schema: string; group: string; handlers: Parti
         return;
       }
       const env = upcast(raw);
-      await withTrace(env.traceId, () =>
-        db.transaction(async (tx) => {
+      await withTrace(env.traceId, async () => {
+        const after = await db.transaction(async (tx) => {
           const ins = await tx.execute(
             sql`insert into ${sql.identifier(opts.schema)}.inbox (event_id, consumer) values (${env.id}, ${opts.group}) on conflict do nothing returning event_id`,
           );
           if (ins.rows.length === 0) return; // duplicate delivery
-          await opts.handlers[type]!(tx, env);
-        }),
-      );
+          return opts.handlers[type]!(tx, env);
+        });
+        if (after) await after().catch((e) => log.warn({ err: e }, "after-commit hook failed (sweeper will catch up)"));
+      });
       await redis().xack(stream, opts.group, id);
     } catch (err) {
       log.error({ err, type, id, deliveries }, "event handler failed");
