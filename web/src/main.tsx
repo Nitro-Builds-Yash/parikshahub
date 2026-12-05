@@ -9,7 +9,7 @@ import { Candidate } from "./Candidate";
 import { Staff } from "./Staff";
 import { Verify } from "./Verify";
 import { RollGrid } from "./omr";
-import { BubbleCursor, Preloader, SplitWords, Marquee, useInView } from "./fx";
+import { BubbleCursor, Preloader, SplitWords, Marquee, useInView, useTilt } from "./fx";
 
 function Login({ onIn }: { onIn: (s: Session) => void }) {
   const [mode, setMode] = useState<"candidate" | "staff">("candidate");
@@ -28,6 +28,7 @@ function Login({ onIn }: { onIn: (s: Session) => void }) {
     sessionStorage.setItem("ph", JSON.stringify(s));
     onIn(s);
   };
+  const paper = useTilt<HTMLDivElement>(9);
   const shown = mode === "candidate" ? (a || demo?.candidate?.id || "APP0000001") : demo?.candidate?.id ?? "APP0000001";
   return (
     <>
@@ -53,7 +54,7 @@ function Login({ onIn }: { onIn: (s: Session) => void }) {
               {demo?.ready === false && <p className="note" style={{ marginTop: 12 }}>{demo.message ?? "Demo data is being prepared."}</p>}
             </form>
           </div>
-          <div className="paper" aria-hidden>
+          <div className="paper" ref={paper} aria-hidden>
             <div className="ptitle"><span>OMR answer sheet</span><span>Shift 1</span></div>
             <RollGrid value={shown} />
             <div className="qs">
@@ -107,10 +108,12 @@ function App() {
         <span className="spacer" />
         {s && !verify && <div className="who">{s.role === "candidate" ? `Candidate ${s.who}` : `${s.who} (${s.role})`}<br /><button className="btn ghost" style={{ padding: "2px 8px", fontSize: 13 }} onClick={out}>Sign out</button></div>}
       </header>
+      <div className={s && !verify && s.role !== "candidate" ? "ops" : ""}>
       <main>
-        {verify ? <div className="sheet"><Verify token={decodeURIComponent(verify)} /></div> : !s ? <Login onIn={setS} /> : s.role === "candidate" ? <Candidate s={s} /> : <Staff s={s} />}
+        {verify ? <Verify token={decodeURIComponent(verify)} /> : !s ? <Login onIn={setS} /> : s.role === "candidate" ? <Candidate s={s} /> : <Staff s={s} />}
       </main>
       <footer className="foot" style={{ maxWidth: 1100, margin: "0 auto", padding: "16px 24px 48px" }}><span>Saptagiri State Recruitment Board is fictional, built for the Algohire assessment.</span><span>Results publish for everyone at the same minute.</span></footer>
+      </div>
     </>
   );
 }

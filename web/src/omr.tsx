@@ -27,7 +27,7 @@ export function AnswerSheet({ detail, before }: { detail: string; before?: strin
               return (
                 <div key={qi} role="listitem" className={`q ${changed ? "changed" : ""}`} title={`Q${qi + 1}: ${NAMES[k]}${changed ? ` (was ${NAMES[before![qi]]})` : ""}`}>
                   <span className="n">{qi + 1}</span>
-                  <span className={`bubble ${k}`} aria-label={NAMES[k]} />
+                  <span className={`bubble ${k}`} aria-label={NAMES[k]} style={{ ["--k" as any]: qi }} />
                 </div>
               );
             })}

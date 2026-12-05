@@ -5,9 +5,9 @@ import { call } from "./api";
 export function Verify({ token }: { token: string }) {
   const [r, setR] = useState<any>(null);
   useEffect(() => { call(`/allocation/verify/${encodeURIComponent(token)}`).then((x) => setR(x.body)); }, [token]);
-  if (!r) return <p className="muted">Checking the admit card…</p>;
+  if (!r) return <div className="verify-scene"><p>Checking the admit card…</p></div>;
   return (
-    <div style={{ textAlign: "center" }}>
+    <div className="verify-scene"><div>
       <h1>Admit card check</h1>
       <div className={`stamp ${r.valid ? "ok" : "bad"}`} role="status">{r.valid ? "VALID" : "NOT VALID"}</div>
       {r.candidateId ? (
@@ -21,6 +21,6 @@ export function Verify({ token }: { token: string }) {
       ) : null}
       {!r.valid && <p style={{ margin: "24px auto" }}>{r.reason ? `This card was ${r.reason}. Ask the candidate for the current card.` : "This code was not issued by the board."}</p>}
       <p className="note" style={{ margin: "24px auto" }}>Only the details a gate officer needs are shown. Photo and date of birth stay private.</p>
-    </div>
+    </div></div>
   );
 }

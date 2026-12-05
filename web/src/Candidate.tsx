@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from "react";
 import { call, inr, when, type Session } from "./api";
 import { Bubble, AnswerSheet, Digits } from "./omr";
 import QRCode from "qrcode";
-import { SplitWords, Reveal } from "./fx";
+import { SplitWords, Reveal, CountUp } from "./fx";
 
 type Data = { app?: any; card?: any; result?: any; resultStatus?: number; payments?: any[]; messages?: any[]; decisions?: any[] };
 
@@ -158,12 +158,19 @@ function AdmitCard({ s, d, name }: { s: NonNullable<Session>; d: Data; name?: st
 function Result({ r }: { r: any }) {
   const ch = r.provisionalToFinal;
   const rev = r.revisions?.at(-1);
+  const better = r.outOf ? Math.max(0, Math.min(1, 1 - (r.rank - 1) / r.outOf)) : 0;
+  const on = Math.round(better * 50);
   return (
-    <section className="field">
-      <div className="cap">Your result</div>
+    <section className="reveal-result">
+      <div className="lbl">Your result, revision {r.revision}</div>
+      <div className="score" style={{ marginTop: 12 }}>
+        <div className="big-score"><CountUp value={Number(r.normalised)} format={(v) => v.toFixed(2)} duration={1400} /><small>normalised marks</small></div>
+      </div>
+      <div className="pct" aria-label={`Rank ${r.rank} of ${r.outOf}`}>
+        {[...Array(50)].map((_, k) => <i key={k} className={k < on - 1 ? "on" : k === on - 1 ? "on you" : ""} style={{ ["--k" as any]: k }} />)}
+      </div>
       <div className="score">
-        <div><div className="lbl">Normalised marks</div><Digits text={Number(r.normalised).toFixed(2)} size="xl" /></div>
-        <div><div className="lbl">Merit rank</div><Digits text={String(r.rank)} size="xl" />{r.outOf ? <div className="rankline">Top {Math.max(0.1, Math.ceil((1000 * r.rank) / r.outOf) / 10)}% of {Number(r.outOf).toLocaleString("en-IN")}</div> : null}</div>
+        <div><div className="lbl">Merit rank</div><Digits text={String(r.rank)} size="lg" />{r.outOf ? <div className="rankline">Ahead of {Math.round(100 * (1 - r.rank / r.outOf))}% of {Number(r.outOf).toLocaleString("en-IN")} candidates</div> : null}</div>
         <div><div className="lbl">Raw marks</div><Digits text={String(r.raw)} size="md" /></div>
       </div>
       <p className="note" style={{ marginTop: 12 }}>

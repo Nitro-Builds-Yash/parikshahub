@@ -91,7 +91,7 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
   return (
     <>
       <section className="band"><div className="band-in">
-        <div className="eyebrow-free">Exam clock {when(st.clock)}</div>
+        <div className="eyebrow-free">Exam clock {when(st.clock)}<span className="live">Live</span></div>
         <h1><SplitWords text="Exam control room" /></h1>
         <p className="lede">Live from the services themselves, every two seconds. Run the exam left to right, or break things on purpose and watch it hold.</p>
         <div className="stats">

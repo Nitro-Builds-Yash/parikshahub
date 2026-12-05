@@ -127,3 +127,28 @@ export function Marquee({ items }: { items: string[] }) {
   );
   return <div className="marquee" role="marquee" aria-label={items.join(", ")}><div className="mq-track">{row("a")}{row("b")}</div></div>;
 }
+
+// ---- 3D tilt that follows the pointer (desktop only) ----
+export function useTilt<T extends HTMLElement>(max = 10, base = -2.2) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || reduced() || !window.matchMedia("(pointer: fine)").matches) return;
+    let raf = 0, tx = 0, ty = 0, cx = 0, cy = 0;
+    const move = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      tx = ((e.clientX - (r.left + r.width / 2)) / innerWidth) * 2;
+      ty = ((e.clientY - (r.top + r.height / 2)) / innerHeight) * 2;
+    };
+    const loop = () => {
+      cx += (tx - cx) * 0.08; cy += (ty - cy) * 0.08;
+      el.style.transform = `perspective(1100px) rotateX(${(-cy * max).toFixed(2)}deg) rotateY(${(cx * max).toFixed(2)}deg) rotate(${base}deg)`;
+      el.style.setProperty("--gx", `${50 + cx * 30}%`); el.style.setProperty("--gy", `${50 + cy * 30}%`);
+      raf = requestAnimationFrame(loop);
+    };
+    addEventListener("pointermove", move);
+    raf = requestAnimationFrame(loop);
+    return () => { cancelAnimationFrame(raf); removeEventListener("pointermove", move); };
+  }, [max, base]);
+  return ref;
+}
