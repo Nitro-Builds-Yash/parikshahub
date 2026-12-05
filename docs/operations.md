@@ -35,6 +35,18 @@ Load test (`npm run load`), one results-api process, 200 distinct candidates:
 | 200 | 4,246 | 43 | 197 | 0 |
 | 400 | 4,317 | 64 | 731 | 0 |
 
+Same test in GitHub Actions (CI runner, all containers on one VM), from the latest green run:
+
+| Connections | Req/s | p50 ms | p99 ms | Errors |
+|---|---|---|---|---|
+| 10 | 5,473 | 1 | 4 | 0 |
+| 50 | 6,382 | 7 | 12 | 0 |
+| 100 | 6,486 | 14 | 26 | 0 |
+| 200 | 6,358 | 29 | 111 | 0 |
+| 400 | 6,305 | 55 | 500 | 0 |
+
+Throughput flattens at about 6,400 req/s from 50 connections. Beyond 200 connections only latency grows, so that is where one process starts to struggle.
+
 - **Need:** 20 lakh in an hour ≈ **556/s** average. Assume 3× in the first minutes ≈ **1,700/s**.
 - **Where it struggles:** one process saturates at about 4,000 req/s, and p99 climbs past 200 concurrent connections. So **3 results-api replicas** cover the peak with headroom.
 - **Why it holds:** lookups touch only the results schema and Redis (rows of a revision are immutable, cached 1 h). Scoring can be stopped entirely (scenario 12). The snapshot is imported before the announced minute; at the minute, nothing heavy happens, only the visibility check flips.
