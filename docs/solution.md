@@ -180,7 +180,7 @@ Run with `docker compose run --rm tests npm run scenario -- all --seed 42`. Ever
 | 11 | Scoring worker crash during re-score | **Pass** | Worker killed mid-run; every sheet scored exactly once |
 | 12 | Results at the minute; lookups without scoring | **Pass** | 20/20 hidden at T−2s, visible at T; 403 cross-candidate. Stopping scoring is a manual step (README) |
 | 13 | SMS 100/s with silent drops; reach everyone; no duplicates | **Pass** | 1,500 notified in 36 s; the 41 silent drops recovered via WhatsApp; worker killed mid-run; 0 duplicates |
-| 14 | Corrected revision, departments notified, one down for a day | **Pass** | 1,481 ranks changed; 8 departments notified; the down one delivered after 6 attempts across a (virtual) day; pull API works |
+| 14 | Corrected revision, departments notified, one down for a day | **Pass** | Injected sign error in shift 2 normalisation; ranks changed; 8 departments notified; the down one delivered after 6 attempts across a (virtual) day; pull API works |
 | 15 | Late, out-of-order attendance | **Pass** | Stale and repeated records ignored; 3 absent candidates' sheets flagged, not scored; others publish |
 | 16 | Corrupt image does not block | **Pass** | 3 corrupt flagged + alerted; everything else processed; rescans recovered |
 | 17 | Event shape change, old and new side by side | **Pass** | v1 and v2 replicas in one group; each compatible event handled once; breaking v3 left pending |

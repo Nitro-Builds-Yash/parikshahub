@@ -237,7 +237,7 @@ export async function readiness() {
   return { ready: blockers.length === 0, blockers, keyIds, withheld };
 }
 
-export type NormParams = { faultSkipShifts?: number[] };
+export type NormParams = { faultInvertShifts?: number[] };
 export async function computeNormalisation(keyIds: Record<string, number>, params: NormParams = {}) {
   const ids = Object.values(keyIds);
   const { rows } = await db.execute(sql`select s.candidate_id, s.serial, s.shift, m.key_id, m.raw_q, m.wrong, c.dob::text as dob

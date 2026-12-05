@@ -56,9 +56,9 @@ export async function sendOne(notificationId: string, channel: "SMS" | "WHATSAPP
   }
   const res = await httpJson(`${VENDOR[channel]}/send`, { body: { to: row.phone, text: row.text, ref, receiptUrl: `${config.urls.notifications}/webhooks/${channel.toLowerCase()}` } });
   if (res.status === 429 || res.status >= 500) {
-    // Vendor busy: put it back and let BullMQ back off (back-pressure, nothing lost).
+    // Vendor busy: put it back and back off (back-pressure, nothing lost).
     await db.execute(sql`update notifications.deliveries set status = 'QUEUED' where notification_id = ${notificationId} and channel = ${channel} and status = 'SENDING'`);
-    throw new Error(`${channel} vendor ${res.status}`);
+    throw Object.assign(new Error(`${channel} vendor ${res.status}`), { vendorBusy: res.status === 429 });
   }
   if (res.status !== 200) {
     await db.execute(sql`update notifications.deliveries set status = 'FAILED', error = ${`vendor ${res.status}`} where notification_id = ${notificationId} and channel = ${channel}`);
@@ -89,9 +89,12 @@ export async function fallbackSweep() {
   const ids = (ins.rows as any[]).map((r) => r.notification_id);
   for (let j = 0; j < ids.length; j += 1000)
     await queue("notify-whatsapp").addBulk(ids.slice(j, j + 1000).map((id: string) => ({ name: "send", data: { notificationId: id }, opts: { jobId: `wa_${id}` } })));
-  // Re-queue anything QUEUED whose job was lost (crash between commit and enqueue).
+  // Re-queue anything still QUEUED a minute later: its job was lost (crash
+  // between commit and enqueue) or gave up after retries. A fresh job id per
+  // minute, because BullMQ ignores an add whose id is still in its failed list.
   const lost = await db.execute(sql`select notification_id, channel from notifications.deliveries where status = 'QUEUED' and queued_at < now() - interval '60 seconds' limit 2000`);
-  for (const r of lost.rows as any[]) await enqueue(r.channel === "SMS" ? "notify-sms" : "notify-whatsapp", "send", { notificationId: r.notification_id }, { jobId: `${r.channel === "SMS" ? "sms" : "wa"}_${r.notification_id}` });
+  const bucket = Math.floor(Date.now() / 60_000);
+  for (const r of lost.rows as any[]) await enqueue(r.channel === "SMS" ? "notify-sms" : "notify-whatsapp", "send", { notificationId: r.notification_id }, { jobId: `${r.channel === "SMS" ? "sms" : "wa"}_${r.notification_id}_r${bucket}` });
   return { fallback: ids.length };
 }
 

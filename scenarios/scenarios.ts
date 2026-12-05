@@ -340,8 +340,8 @@ export const scenarios: Scenario[] = [
       await waitScored(fin);
       const ct = await staff("controller");
       const t1 = new Date(Date.now() + 60_000).toISOString();
-      // Revision 1 is published with shift 2 left un-normalised (the injected mistake).
-      await api("POST", `${U.scoring}/admin/publications`, { publishAt: t1, reason: "Final result", normalisation: { faultSkipShifts: [2] } }, ct);
+      // Revision 1 is published with a sign error in shift 2's normalisation (the injected mistake).
+      await api("POST", `${U.scoring}/admin/publications`, { publishAt: t1, reason: "Final result", normalisation: { faultInvertShifts: [2] } }, ct);
       await waitFor("revision 1 imported", async () => (await one(`select count(*)::int n from results.revisions`)).n === 1, 120_000);
       await setClock(t1);
       await waitFor("revision 1 delivered to departments", async () => {
@@ -352,7 +352,7 @@ export const scenarios: Scenario[] = [
       const depts = [...Array(8)].map((_, i) => `DEPT-0${i + 1}`);
       await sim("POST", "/departments/control/down", { departments: depts, down: true });
       const t2 = new Date(new Date(t1).getTime() + 3600_000).toISOString();
-      await api("POST", `${U.scoring}/admin/publications`, { publishAt: t2, reason: "Correction: shift 2 normalisation was not applied" }, ct);
+      await api("POST", `${U.scoring}/admin/publications`, { publishAt: t2, reason: "Correction: shift 2 normalisation had a sign error" }, ct);
       await waitFor("revision 2 imported", async () => (await one(`select count(*)::int n from results.revisions`)).n === 2, 120_000);
       await setClock(t2);
       const affected = await waitFor("revision 2 announced", async () => {

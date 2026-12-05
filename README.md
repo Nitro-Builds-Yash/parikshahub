@@ -4,7 +4,7 @@
 
 An exam platform for the (fictional) Saptagiri State Recruitment Board, covering application → fee → seat allocation → admit cards → answer-sheet scanning → scoring → normalisation → result publication. It is built so that the brief's invariants hold under retries, duplicates, crashes and restarts.
 
-- **Live URL:** https://parikshahub-nmvp.onrender.com (free tier: the first visit after 15 idle minutes takes 1–2 minutes while the demo world is rebuilt; check `/demo-status`). Demo candidate: `APP0000001` / `1999-03-15`
+- **Optional live demo** (Algohire confirmed no deployment is needed; everything is meant to run locally with `docker compose`): https://parikshahub-nmvp.onrender.com (free tier: the first visit after 15 idle minutes takes 1–2 minutes while the demo world is rebuilt; check `/demo-status`). Demo candidate: `APP0000001` / `1999-03-15`
   The live demo runs every service and worker in one process (`src/allinone.ts`) to fit the free tier's 512 MB. The real topology is `docker-compose.yml`.
 - **Walkthrough video:** _to be added_
 - **Docs:** [solution](docs/solution.md) · [events and queues](docs/events.md) · [OpenAPI](docs/openapi.yaml) · [operations](docs/operations.md)

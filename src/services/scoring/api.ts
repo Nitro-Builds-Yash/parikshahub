@@ -91,7 +91,7 @@ app.post("/admin/publications", auth("controller"), async (req, res) => {
     publishAt: z.string().datetime({ offset: true }),
     reason: z.string().min(3),
     // Fault injection for scenario 14 only (publishes a wrongly normalised result).
-    normalisation: z.object({ faultSkipShifts: z.array(z.number().int()).optional() }).default({}),
+    normalisation: z.object({ faultInvertShifts: z.array(z.number().int()).optional() }).default({}),
   }).parse(req.body);
   const r = await readiness();
   if (!r.ready) throw new HttpError(409, `not ready to publish: ${r.blockers.join("; ")}`);

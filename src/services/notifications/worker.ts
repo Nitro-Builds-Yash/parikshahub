@@ -2,6 +2,7 @@ import { enableChaos } from "../../shared/chaos.js";
 import { sql } from "drizzle-orm";
 import { runMigrations } from "../../shared/db.js";
 import { worker, queue, enqueue } from "../../shared/queue.js";
+import { Worker } from "bullmq";
 import { startRelay } from "../../shared/outbox.js";
 import { subscribe } from "../../shared/consumer.js";
 import { startClock } from "../../shared/clock.js";
@@ -39,7 +40,16 @@ worker("notify-plan", async (job) => planRevision(job.data), { concurrency: 1 })
 
 // SMS vendor accepts 100 messages a second. The limiter holds jobs in Redis
 // instead of flooding the vendor (back-pressure); nothing is lost while waiting.
-worker("notify-sms", async (job) => sendOne(job.data.notificationId, "SMS"), {
+const sms = worker("notify-sms", async (job) => {
+  try {
+    return await sendOne(job.data.notificationId, "SMS");
+  } catch (e: any) {
+    // The vendor said "too many": pause this queue for a second and put the job
+    // back WITHOUT using up one of its attempts.
+    if (e?.vendorBusy) { await sms.rateLimit(1000); throw Worker.RateLimitError(); }
+    throw e;
+  }
+}, {
   concurrency: 20,
   limiter: { max: Number(process.env.SMS_RATE_PER_SEC ?? 100), duration: 1000 },
 });
