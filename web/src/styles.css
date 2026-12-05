@@ -495,3 +495,116 @@ html.has-cursor, html.has-cursor * { cursor: none !important; }
   .proofs b { font-size: 32px; }
   .proofs span { font-size: 15px; }
 }
+
+/* ======================================================================
+   Glass pass: aurora light behind frosted panels
+   ====================================================================== */
+:root {
+  --glass-dark: rgba(255, 255, 255, .07);
+  --glass-dark-line: rgba(255, 255, 255, .16);
+  --glass-light: rgba(255, 255, 255, .58);
+  --glass-light-line: rgba(255, 255, 255, .85);
+  --blur: blur(22px) saturate(170%);
+  --aurora:
+    radial-gradient(42% 60% at 12% 18%, rgba(140, 82, 255, .55), transparent 70%),
+    radial-gradient(38% 50% at 88% 12%, rgba(255, 210, 63, .30), transparent 70%),
+    radial-gradient(40% 55% at 70% 95%, rgba(255, 92, 168, .32), transparent 70%),
+    radial-gradient(35% 45% at 30% 90%, rgba(80, 140, 255, .28), transparent 70%);
+}
+/* light pages: a pale mesh so frosted cards have something to frost */
+body { background:
+  radial-gradient(900px 600px at 0% 0%, #ecdfff 0, transparent 60%),
+  radial-gradient(800px 600px at 100% 30%, #fff3c4 0, transparent 60%),
+  radial-gradient(900px 700px at 40% 100%, #ffe0f0 0, transparent 60%),
+  #f7f3fc fixed; background-attachment: fixed; }
+.how { background: transparent; }
+
+/* dark bands: slow aurora */
+.band, .ops, .verify-scene, .scrub-wrap { background: var(--aurora), var(--night); background-size: 160% 160%, 160% 160%, 160% 160%, 160% 160%, auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .band, .ops, .verify-scene, .scrub-wrap { animation: aurora 22s ease-in-out infinite alternate; }
+}
+@keyframes aurora {
+  0% { background-position: 0% 0%, 100% 0%, 100% 100%, 0% 100%, 0 0; }
+  50% { background-position: 30% 20%, 70% 30%, 60% 70%, 20% 60%, 0 0; }
+  100% { background-position: 10% 40%, 90% 10%, 80% 80%, 40% 90%, 0 0; }
+}
+.ops .band { background: transparent; animation: none; }
+
+/* floating glass top bar */
+.topbar { position: sticky; top: 12px; z-index: 50; margin: 12px auto 0; max-width: 1240px; width: calc(100% - 24px);
+  background: rgba(36, 18, 58, .55); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-dark-line); border-radius: 999px; box-shadow: 0 10px 40px -12px rgba(20, 6, 40, .6); padding: 8px 10px 8px 14px; }
+body:has(.band) .topbar, body:has(.ops) .topbar { margin-bottom: -76px; }
+.band-in { padding-top: calc(var(--s8) + 40px); }
+.topbar .btn.ghost { border-radius: 999px; }
+
+/* sign-in: dark frosted glass */
+.signin { --ink: #d9c4ff; --ink-soft: rgba(255, 255, 255, .2); --graphite: #fff; --graphite-2: #cfc3e3; --paper: transparent; --paper-2: rgba(255, 255, 255, .06);
+  background: var(--glass-dark); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-dark-line); border-radius: 22px; color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 30px 70px -25px rgba(10, 0, 30, .8); }
+.signin h2 { color: #fff; }
+.signin label.in input { border: 1px solid rgba(255, 255, 255, .22); border-radius: 12px; background: rgba(255, 255, 255, .07); color: #fff; }
+.signin label.in input::placeholder { color: rgba(255, 255, 255, .45); }
+.signin label.in input:focus { background: rgba(255, 255, 255, .12); border-color: var(--ink-bright); outline: none; box-shadow: 0 0 0 4px rgba(255, 210, 63, .22); }
+.signin .tabs { border-bottom-color: rgba(255, 255, 255, .18); }
+.signin .tabs button { color: #cfc3e3; }
+.signin .tabs button[aria-selected="true"] { color: #fff; border-bottom-color: var(--ink-bright); }
+.signin .btn { background: var(--ink-bright); border-color: var(--ink-bright); color: var(--night); border-radius: 999px; padding: 10px 20px; box-shadow: 0 8px 24px -8px rgba(255, 210, 63, .7); }
+.signin .btn.ghost { background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .25); color: #fff; box-shadow: none; }
+.signin .btn.ghost:hover { background: rgba(255, 255, 255, .14); }
+.signin .err { color: #ffb4b4; }
+.signin .note { color: #cfc3e3; }
+
+/* the floating answer sheet gets a glossy edge */
+.paper { border-radius: 14px; box-shadow: 0 40px 80px -30px rgba(10, 0, 30, .85), 0 0 0 1px rgba(255, 255, 255, .6), 0 0 0 10px rgba(255, 255, 255, .08); }
+.paper::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(125deg, rgba(255, 255, 255, .55) 0%, transparent 28%, transparent 70%, rgba(140, 82, 255, .08) 100%); }
+
+/* light pages: frosted white glass */
+.field, .stub, .now { background: var(--glass-light); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-light-line); border-radius: 20px; box-shadow: 0 1px 0 rgba(255, 255, 255, .9) inset, 0 18px 50px -24px rgba(59, 29, 99, .35); }
+.field > .cap, .stub > .cap { background: rgba(255, 255, 255, .92); border: 1px solid var(--ink-soft); border-radius: 999px; padding: 2px 12px; top: -14px; }
+.stub::before { border-left-color: rgba(122, 63, 196, .25); }
+.btn { border-radius: 999px; }
+label.in input, label.in select { border-radius: 12px; }
+.change { border-radius: 0 12px 12px 0; }
+
+/* six steps as stacked glass sheets */
+.step-big { background: var(--glass-light); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-light-line); border-radius: 24px; padding: var(--s6); margin-bottom: var(--s4);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .9) inset, 0 24px 60px -30px rgba(59, 29, 99, .4); }
+.step-big:last-child { border-bottom: 1px solid var(--glass-light-line); }
+
+/* result: glass over aurora */
+.reveal-result { background: var(--aurora), var(--night); border-radius: 28px; border: 1px solid var(--glass-dark-line); box-shadow: 0 40px 90px -40px rgba(36, 18, 58, .9); }
+.reveal-result .change { background: var(--glass-dark); backdrop-filter: var(--blur); border: 1px solid var(--glass-dark-line); border-left: 4px solid #ffe58a; }
+
+/* control room: frosted tiles */
+.ops .pipeline { border: none; background: transparent; gap: 14px; }
+.ops .stage { background: var(--glass-dark); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-dark-line); border-radius: 20px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12); }
+.ops .stage.current { background: rgba(255, 210, 63, .10); box-shadow: inset 0 0 0 1.5px var(--ink-bright), 0 0 40px -10px rgba(255, 210, 63, .5); }
+.ops .now { background: var(--glass-dark); border-color: var(--glass-dark-line); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12); }
+.ops .stat { background: var(--glass-dark); border: 1px solid var(--glass-dark-line); border-radius: 18px; padding: var(--s4); backdrop-filter: var(--blur); }
+.ops .stats { gap: 12px; border-top: none; }
+.ops label.in input { background: rgba(255, 255, 255, .07); border: 1px solid var(--glass-dark-line); color: #fff; }
+.rings { padding: var(--s5); border-radius: 28px; background: var(--glass-dark); border: 1px solid var(--glass-dark-line); backdrop-filter: var(--blur); }
+
+/* unfold card + proofs */
+.unfold-card { background: var(--aurora), var(--night); }
+.proofs li { background: var(--glass-dark); border: 1px solid var(--glass-dark-line); border-radius: 18px; padding: var(--s4) var(--s5); backdrop-filter: var(--blur); }
+.verify-scene dl, .verify-scene .facts { background: var(--glass-dark); border: 1px solid var(--glass-dark-line); border-radius: 20px; padding: var(--s5); backdrop-filter: var(--blur); }
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .signin, .topbar, .ops .stage { background: var(--night-2); }
+  .field, .stub, .step-big { background: #fff; }
+}
+body:has(.verify-scene) .topbar { margin-bottom: -76px; }
+.verify-scene { padding-top: 120px; min-height: 100vh; }
+@media (max-width: 600px) {
+  .topbar .board b { font-size: 15px; }
+  .topbar .board span { font-size: 12px; }
+  .topbar { padding: 6px 8px 6px 10px; }
+}
