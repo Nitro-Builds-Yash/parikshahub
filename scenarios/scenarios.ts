@@ -1,11 +1,11 @@
-import { api, U, q, one, staff, candidateToken, waitFor, kill, setClock, baseline, waitForCards, uploadAllSheets, publishKeys, waitScored, sleep, redis } from "./lib.js";
+import { api, sim, U, q, one, staff, candidateToken, waitFor, kill, setClock, baseline, waitForCards, uploadAllSheets, publishKeys, waitScored, sleep, redis } from "./lib.js";
 
 // A different valid 1x1 PNG (white) for the photo-update scenario.
 const NEW_PHOTO = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAG7buVgAAAABJRU5ErkJggg==";
 type Ctx = { seed: number; n: number; log: (...a: unknown[]) => void };
 export type Scenario = { id: string; title: string; run: (c: Ctx) => Promise<string> };
 const assert = (cond: unknown, msg: string) => { if (!cond) throw new Error(`assertion failed: ${msg}`); };
-const gw = (path: string, body?: unknown) => api("POST", `${U.simulators}/gateway${path}`, body);
+const gw = (path: string, body?: unknown) => (path.startsWith("/control") ? sim("POST", `/gateway${path}`, body) : api("POST", `${U.simulators}/gateway${path}`, body));
 
 export const scenarios: Scenario[] = [
   {
@@ -25,7 +25,7 @@ export const scenarios: Scenario[] = [
       const order = await one(`select id from registration.payment_orders where applicant_id = $1`, [a.applicantId]);
       await gw("/control/replay-callback", { orderId: order.id });
       await sleep(1000);
-      const ledger = (await api("GET", `${U.simulators}/gateway/control/ledger`)).body;
+      const ledger = (await sim("GET", "/gateway/control/ledger")).body;
       const caps = ledger.captures.filter((c: any) => c.orderId === order.id).length;
       const events = await one(`select count(*)::int n from registration.outbox where type = 'payment.confirmed' and envelope->'data'->>'orderId' = $1`, [order.id]);
       assert(caps === 1, `exactly one capture at the gateway (got ${caps})`);
@@ -100,7 +100,7 @@ export const scenarios: Scenario[] = [
       const r1 = await uploadAllSheets(seed, { breakAfter: half });
       log("first attempt:", r1);
       assert(r1.broken, "upload broke halfway");
-      const r2 = (await api("POST", `${U.simulators}/hub/resume`, { batchId: r1.batchId })).body;
+      const r2 = (await sim("POST", "/hub/resume", { batchId: r1.batchId })).body;
       log("resume uploaded:", r2.uploaded);
       assert(r2.uploaded === r1.sheets - half, `resume sends only the missing sheets (${r2.uploaded})`);
       const r3 = await uploadAllSheets(seed, { duplicateBatch: true });
@@ -202,7 +202,7 @@ export const scenarios: Scenario[] = [
       assert(st.READ === n - 7 && st.NEEDS_REVIEW === 4, "every other sheet processed; 4 smudged sheets in the review queue");
       const ready = (await api("GET", `${U.scoring}/admin/readiness`, undefined, await staff("controller"))).body;
       assert(!ready.ready, "publication blocked until the corrupt/unreadable sheets are resolved");
-      await api("POST", `${U.simulators}/hub/rescan`, {});
+      await sim("POST", "/hub/rescan", {});
       await waitFor("rescans read", async () => (await one(`select count(*)::int n from scoring.sheets where status in ('CORRUPT','RECEIVED')`)).n === 0, 60_000);
       return `3 corrupt flagged + alerted, ${st.READ} others read without waiting, 4 queued for people; rescans recovered`;
     },

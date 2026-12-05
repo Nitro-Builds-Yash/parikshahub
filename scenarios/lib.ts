@@ -47,8 +47,11 @@ export async function waitFor<T>(label: string, fn: () => Promise<T | false | nu
   throw new Error(`timed out waiting for: ${label}`);
 }
 
+// Simulator control endpoints need a controller token.
+export const sim = async (method: string, path: string, body?: unknown) => api(method, `${U.simulators}${path}`, body, await staff("controller"));
+
 export const kill = (service: string) => redis.set(`chaos:kill:${service}`, "1");
-export const setClock = (iso: string | null) => api("POST", `${U.simulators}/control/clock`, { now: iso });
+export const setClock = (iso: string | null) => sim("POST", "/control/clock", { now: iso });
 
 const QUEUES = ["registration-reconcile", "registration-refunds", "allocation", "admit-cards", "scoring", "dead-letter"];
 
@@ -69,7 +72,7 @@ export async function reset() {
     where table_schema in ('registration','allocation','scoring','results') and table_type = 'BASE TABLE'`);
   await q(`truncate ${tables.map((t) => `${t.table_schema}.${t.table_name}`).join(", ")} restart identity cascade`);
   await q(`alter sequence registration.applicant_no_seq restart with 1`);
-  await api("POST", `${U.simulators}/gateway/control/reset`);
+  await sim("POST", "/gateway/control/reset");
 }
 
 // Baseline world: n fee-waived applicants, centres, an active allocation.
@@ -94,7 +97,7 @@ export async function waitForCards(n: number, timeoutMs = 600_000) {
 }
 
 export async function uploadAllSheets(seed: number, faults: Record<string, unknown> = {}) {
-  const r = await api("POST", `${U.simulators}/hub/run`, { hubId: "HUB-1", batchId: `B-${seed}`, seed, faults });
+  const r = await sim("POST", "/hub/run", { hubId: "HUB-1", batchId: `B-${seed}`, seed, faults });
   if (r.status !== 200) throw new Error(`hub run failed: ${JSON.stringify(r.body)}`);
   return r.body;
 }

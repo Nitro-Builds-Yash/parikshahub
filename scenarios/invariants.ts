@@ -1,4 +1,4 @@
-import { q, one, api, U } from "./lib.js";
+import { q, one, sim } from "./lib.js";
 
 export type Check = { id: string; ok: boolean; detail: string };
 
@@ -9,7 +9,7 @@ export async function checkInvariants(): Promise<Check[]> {
   const add = (id: string, ok: boolean, detail: string) => out.push({ id, ok, detail });
 
   // 1. Money: charged once; refunds exactly once.
-  const ledger = (await api("GET", `${U.simulators}/gateway/control/ledger`)).body;
+  const ledger = (await sim("GET", "/gateway/control/ledger")).body;
   const net = new Map<string, number>();
   for (const c of ledger.captures) net.set(c.orderId, (net.get(c.orderId) ?? 0) + 1);
   const refundCount = new Map<string, number>();

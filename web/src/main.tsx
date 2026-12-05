@@ -62,9 +62,9 @@ function Staff({ t }: { t: NonNullable<Tok> }) {
         <li><button onClick={() => run(async () => (await call(`/allocation/admin/allocation/runs`, { body: { mode: "ACTIVATE" }, token: t.token })).body)}>Run allocation</button>{" "}
           <button onClick={() => run(async () => (await call(`/allocation/admin/allocation/runs`, { body: { mode: "VERIFY" }, token: t.token })).body)}>Re-run to verify</button>{" "}
           <button onClick={() => run(async () => (await call(`/allocation/admin/allocation/runs/1`, { token: t.token })).body)}>Run 1 status</button></li>
-        <li><button onClick={() => run(async () => (await call(`/simulators/hub/run`, { body: { hubId: "HUB-1", batchId: `B-${Date.now()}`, seed: 42, faults: { unreadable: 3, corrupt: 2 } } })).body)}>Hubs upload answer sheets</button>{" "}
+        <li><button onClick={() => run(async () => (await call(`/simulators/hub/run`, { token: t.token, body: { hubId: "HUB-1", batchId: `B-${Date.now()}`, seed: 42, faults: { unreadable: 3, corrupt: 2 } } })).body)}>Hubs upload answer sheets</button>{" "}
           <button onClick={() => run(async () => (await call(`/scoring/admin/review-queue`, { token: t.token })).body)}>Review queue</button>{" "}
-          <button onClick={() => run(async () => (await call(`/simulators/hub/rescan`, { body: {} })).body)}>Rescan corrupt sheets</button></li>
+          <button onClick={() => run(async () => (await call(`/simulators/hub/rescan`, { body: {}, token: t.token })).body)}>Rescan corrupt sheets</button></li>
         <li><button onClick={() => run(() => keys("PROVISIONAL"))}>Publish provisional keys</button>{" "}
           <button onClick={() => run(() => keys("FINAL"))}>Publish final keys</button>{" "}
           <button onClick={() => run(async () => (await call(`/scoring/admin/readiness`, { token: t.token })).body)}>Ready to publish?</button></li>
