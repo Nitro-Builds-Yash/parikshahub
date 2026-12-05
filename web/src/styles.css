@@ -787,3 +787,8 @@ body::before { background: #fff; mix-blend-mode: difference; }
 
 /* live dot pulses in white */
 .live::before { background: #fff !important; box-shadow: 0 0 0 0 rgba(255, 255, 255, .6); }
+.selection { display: flex; gap: var(--s5); align-items: center; justify-content: space-between; border: 1px solid rgba(255, 255, 255, .18); border-radius: 18px; padding: var(--s4) var(--s5); margin: var(--s5) 0; background: rgba(255, 255, 255, .05); }
+.selection .sel-line { margin: 6px 0; font-size: 17px; }
+.sel-qr { display: grid; justify-items: center; gap: 6px; color: #fff; font-size: 13px; text-decoration: none; flex: none; }
+.sel-qr img { width: 112px; height: 112px; border-radius: 10px; background: #fff; padding: 4px; }
+@media (max-width: 600px) { .selection { flex-direction: column; align-items: flex-start; } }

@@ -5,6 +5,9 @@ import { auth, sameCandidate } from "../../shared/auth.js";
 import { startClock, now } from "../../shared/clock.js";
 import { redis } from "../../shared/redis.js";
 import { SCHEMA } from "./schema.js";
+import { departmentFor, postsFor } from "./announce.js";
+import { config } from "../../shared/config.js";
+import { hmac } from "../../shared/crypto.js";
 
 await runMigrations(SCHEMA);
 await startClock();
@@ -32,6 +35,22 @@ async function rowFor(revision: number, candidateId: string) {
   return r?.data ?? null;
 }
 
+// Selection in a revision: the first `posts` candidates in merit order, dealt to
+// departments round-robin (D18). Same rule as the announcement, so the candidate,
+// the department notice and the QR check always agree.
+async function selectionFor(rev: { revision: number; rows: number }, candidateId: string, rank: number) {
+  const k = `sel:${rev.revision}:${candidateId}`;
+  const c = await redis().get(k);
+  if (c) return c === "-" ? null : c;
+  const pos = Number(((await db.execute(sql`select count(*)::int n from results.result_rows where revision = ${rev.revision}
+    and (rank < ${rank} or (rank = ${rank} and candidate_id < ${candidateId}))`)).rows[0] as any).n);
+  const dept = pos < postsFor(rev.rows) ? departmentFor(pos + 1) : null;
+  await redis().set(k, dept ?? "-", "EX", 3600);
+  return dept;
+}
+const selectionToken = (candidateId: string, revision: number, dept: string) =>
+  `${candidateId}.${revision}.${dept}.${hmac(config.qrSecret, `sel.${candidateId}.${revision}.${dept}`).slice(0, 16)}`;
+
 const diff = (a: string, b: string) => [...b].flatMap((ch, i) => (a[i] !== ch ? [{ q: i + 1, before: a[i], after: ch }] : []));
 
 app.get("/results/:candidateId", auth("candidate", "controller"), async (req, res) => {
@@ -55,6 +74,16 @@ app.get("/results/:candidateId", auth("candidate", "controller"), async (req, re
   }
   if (!prev) throw new HttpError(404, "no result for this candidate");
   const cur = prev;
+  // Selection across revisions (invariant 8: a withdrawn selection shows as such).
+  const selHistory: { revision: number; department: string | null }[] = [];
+  for (const h of history) selHistory.push({ revision: h.revision, department: await selectionFor(vis.find((v) => v.revision === h.revision)!, id, h.rank) });
+  const nowSel = selHistory.at(-1)!.department;
+  const everSel = selHistory.filter((x) => x.department);
+  const selection = nowSel
+    ? { status: "SELECTED", department: nowSel, revision: history.at(-1)!.revision, token: selectionToken(id, history.at(-1)!.revision, nowSel), history: selHistory }
+    : everSel.length
+      ? { status: "WITHDRAWN", department: everSel.at(-1)!.department, revision: history.at(-1)!.revision, reason: history.at(-1)!.reason, token: null, history: selHistory }
+      : { status: "NOT_SELECTED", department: null, revision: history.at(-1)!.revision, token: null, history: selHistory };
   res.json({
     candidateId: id,
     revision: history.at(-1)!.revision,
@@ -69,8 +98,29 @@ app.get("/results/:candidateId", auth("candidate", "controller"), async (req, re
       ? { provisionalKeyVersion: cur.prevKeyVersion, provisionalRaw: cur.prevRaw, finalKeyVersion: cur.keyVersion, finalRaw: cur.raw, changedQuestions: diff(cur.prevDetail, cur.detail) }
       : null,
     revisions: history,
+    selection,
     // The candidate's own per-question outcomes (C correct, W wrong, B blank, D dropped, M multiple marks).
     answers: { detail: cur.detail, provisionalDetail: cur.prevDetail ?? null },
+  });
+});
+
+// Public check of a selection letter's QR code. Valid only while the selection
+// still stands in the latest published revision; a withdrawn or moved selection
+// shows as not valid, with the revision that changed it.
+app.get("/selection/verify/:token", async (req, res) => {
+  const token = String(req.params.token);
+  const [candidateId, r, dept] = token.split(".");
+  const revision = Number(r);
+  if (!candidateId || !revision || !dept || selectionToken(candidateId, revision, dept) !== token) return res.json({ valid: false, reason: "not issued by the board" });
+  const vis = await visible();
+  const latest = vis.at(-1);
+  if (!latest || revision > latest.revision) return res.json({ valid: false, reason: "not issued by the board" });
+  const row = await rowFor(latest.revision, candidateId);
+  const now_ = row ? await selectionFor(latest, candidateId, row.rank) : null;
+  const valid = now_ === dept;
+  res.json({
+    valid, candidateId, department: dept, issuedInRevision: revision, checkedAgainstRevision: latest.revision,
+    reason: valid ? null : now_ ? `moved to ${now_} in revision ${latest.revision} (${latest.reason})` : `withdrawn in revision ${latest.revision} (${latest.reason})`,
   });
 });
 

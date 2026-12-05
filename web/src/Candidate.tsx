@@ -188,6 +188,7 @@ function Result({ r }: { r: any }) {
       <p className="note" style={{ marginTop: 12 }}>
         {r.breakdown.correct} correct, {r.breakdown.wrong} wrong, {r.breakdown.blank} left blank{r.breakdown.dropped ? `, ${r.breakdown.dropped} dropped (mark given to everyone)` : ""}. Answer key version {r.lineage.keyVersion}, normalisation version {r.lineage.normVersion}.
       </p>
+      {r.selection && <Selection sel={r.selection} />}
       {r.revisions.length > 1 && (
         <div className="change">
           <b>This result was corrected (revision {rev.revision}).</b> {rev.reason}.{" "}
@@ -249,5 +250,27 @@ function Objections({ s, payments, decisions, onDone }: { s: NonNullable<Session
         </tbody></table>
       )}
     </section>
+  );
+}
+
+// Selection for a post, with a QR code anyone can check. If a later revision
+// withdraws or moves the selection, the old QR shows as not valid (invariant 8).
+function Selection({ sel }: { sel: any }) {
+  const [qr, setQr] = useState("");
+  useEffect(() => {
+    if (sel.token) QRCode.toDataURL(`${location.origin}/selection/${sel.token}`, { margin: 1, width: 220, color: { dark: "#000000", light: "#ffffff" } }).then(setQr);
+  }, [sel.token]);
+  const was = (sel.history ?? []).filter((h: any) => h.department).map((h: any) => `revision ${h.revision}: ${h.department}`).join("; ");
+  return (
+    <div className="selection">
+      <div>
+        <div className="lbl">Selection</div>
+        {sel.status === "SELECTED" && <p className="sel-line"><b>Selected for {sel.department}</b> in revision {sel.revision}. The department has been sent this, signed.</p>}
+        {sel.status === "WITHDRAWN" && <p className="sel-line"><b>Your selection for {sel.department} was withdrawn</b> in revision {sel.revision}: {sel.reason}. Any earlier selection QR now shows as not valid.</p>}
+        {sel.status === "NOT_SELECTED" && <p className="sel-line">Not selected in revision {sel.revision}. Posts go in merit order.</p>}
+        {was && sel.status !== "NOT_SELECTED" && <p className="note">History: {was}.</p>}
+      </div>
+      {qr && <a className="sel-qr" href={`/selection/${sel.token}`} target="_blank" rel="noreferrer"><img src={qr} alt="QR code anyone can scan to check this selection" /><span>Check this selection</span></a>}
+    </div>
   );
 }

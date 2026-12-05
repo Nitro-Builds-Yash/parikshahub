@@ -4,7 +4,19 @@ Measured numbers come from this repo's load test and scenario runs (a 2-vCPU, 8 
 
 ## Deployed setup
 
-One VM (4 vCPU, 8 GB) running the same `docker-compose.yml` as local, with Caddy in front of `web:8080` for HTTPS. The web container is the only public entry. It serves the UI and routes `/api/<service>/…`. The payment-gateway simulator is not reachable from outside, and simulator controls (faults, clock) need a controller token. Postgres, Redis (AOF on) and RustFS use Docker volumes.
+**What is live now (demo, free tiers):**
+
+| Piece | Where | Notes |
+|---|---|---|
+| Web app | Vercel, https://parikshahub-zeta.vercel.app | Static React build (`vercel.json`). `/api/*` and `/demo-status` are proxied to the backend. |
+| Backend | Render web service, https://parikshahub-nmvp.onrender.com | Every service, worker, relay and simulator in one Node process (`src/allinone.ts`) to fit 512 MB. Internal services listen on loopback; only the web port is public. Chaos switches are off. |
+| Postgres | Render Postgres (free) | One schema per service, same migrations as compose. |
+| Redis | Render Key Value (`noeviction`) | Streams, BullMQ queues, clock offset, caches. |
+| Object storage | In-process S3 (s3rver) on the instance disk | Ephemeral: the demo world (150 candidates) is rebuilt on every boot. |
+
+Vercel cannot host the backend: its functions are short-lived, and this design needs long-running stream consumers, BullMQ workers and outbox relays. The free backend sleeps after 15 idle minutes; the first request then takes 1–2 minutes.
+
+**Production-shaped setup** (the one the numbers below assume): one VM (4 vCPU, 8 GB) running the same `docker-compose.yml` as local, with Caddy in front of `web:8080` for HTTPS. The web container is the only public entry. It serves the UI and routes `/api/<service>/…`. The payment-gateway simulator is not reachable from outside, and simulator controls (faults, clock) need a controller token. Postgres, Redis (AOF on) and RustFS use Docker volumes.
 
 For the real board this becomes managed Postgres (with a read replica for staff reporting), managed Redis with AOF + replica, S3 + CDN for cards and snapshots, and the services on a container platform with per-service autoscaling. The compose file maps 1:1 onto that.
 

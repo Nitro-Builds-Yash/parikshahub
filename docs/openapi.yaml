@@ -79,6 +79,11 @@ paths:
     get: { summary: "Own payments with refund status", parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: list } } }
   /registration/admin/stats:
     get: { summary: "Controller/finance: applicants, money collected, refunds", responses: { "200": { description: stats } } }
+  /registration/admin/applicants:
+    get:
+      summary: "Controller/finance: applicants with fee status (finance desk)"
+      parameters: [{ name: limit, in: query, schema: { type: integer, default: 100, maximum: 1000 } }]
+      responses: { "200": { description: "[{ id, name, fee_status }]" } }
   /registration/webhooks/gateway:
     post:
       summary: Payment gateway callback. HMAC-SHA256 of the raw JSON body in `x-signature`. Idempotent.
@@ -94,6 +99,10 @@ paths:
       summary: "Controller: cancel a centre; derives a run that moves only its candidates and reissues their cards"
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses: { "202": { description: "{ runId }" } }
+  /allocation/admin/centres:
+    get: { summary: "Controller/hub: every centre with district, seats per shift, ground-floor seats and status", responses: { "200": { description: list } } }
+  /allocation/admin/cards/{id}/regenerate:
+    post: { summary: "Controller: regenerate one candidate's admit card now, at urgent priority", responses: { "202": { description: queued } } }
   /allocation/admin/allocation/runs:
     post:
       summary: "Controller: run allocation. ACTIVATE makes it live; VERIFY re-runs and compares hashes with the active run."
@@ -143,6 +152,8 @@ paths:
     get: { summary: "Sheets by status, keys, objections, publications", responses: { "200": { description: stats } } }
   /scoring/admin/review-queue:
     get: { summary: "Sheets needing a person (NEEDS_REVIEW, CORRUPT)", responses: { "200": { description: list } } }
+  /scoring/admin/objections:
+    get: { summary: "Controller/expert: objections grouped by shift, question and status (FILED, UPHELD, REJECTED)", responses: { "200": { description: list } } }
   /scoring/admin/review/{serial}:
     post: { summary: "Record answers read by a person", parameters: [{ name: serial, in: path, required: true, schema: { type: string } }], responses: { "200": { description: scored } } }
   /scoring/admin/keys:
@@ -163,11 +174,19 @@ paths:
 
   /results/results/{candidateId}:
     get:
-      summary: "Result lookup. 404 NOT_PUBLISHED before the announced minute. Includes revision history and provisional-vs-final explanation."
+      summary: "Result lookup. 404 NOT_PUBLISHED before the announced minute. Includes revision history, provisional-vs-final explanation, and selection (SELECTED with a signed QR token, WITHDRAWN, or NOT_SELECTED)."
       parameters: [{ name: candidateId, in: path, required: true, schema: { type: string } }]
       responses: { "200": { description: result }, "403": { description: not yours }, "404": { description: not published } }
   /results/merit:
     get: { summary: "Controller/department: merit list from latest visible revision", parameters: [{ name: limit, in: query, schema: { type: integer } }], responses: { "200": { description: list } } }
+  /results/selection/verify/{token}:
+    get:
+      summary: >-
+        Public check of a selection QR code (invariant 8). Valid only while the selection still stands in the latest
+        published revision; a withdrawn or moved selection answers valid=false with the revision and reason.
+      security: []
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: "{ valid, candidateId, department, issuedInRevision, checkedAgainstRevision, reason }" } }
 
   /notifications/departments/{id}/messages:
     get:

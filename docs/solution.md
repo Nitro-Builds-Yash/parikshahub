@@ -161,6 +161,8 @@ A state change and its event are written in one DB transaction. A relay publishe
 
 **D24: VERIFY re-runs what produced the active run.** After a cancellation, the active run is derived from its parent (D-records above). A verify run now re-derives it from the parent and compares hashes, instead of comparing a fresh full allocation (which legitimately differs). The random-sequence scenario (S20) found this: "cancel, then verify" reported MISMATCH although nothing was wrong.
 
+**D25: Selections are checkable and can be invalidated (invariant 8).** A candidate's result shows their selection in each revision (SELECTED, WITHDRAWN or NOT_SELECTED), computed with the same rule as the department notices (D18). A selected candidate gets a signed QR token (candidate, revision, department, HMAC). `GET /results/selection/verify/:token` is public and answers valid only while that selection still stands in the latest published revision; otherwise it says which revision withdrew or moved it. Checked in S14.
+
 **D16: Admit card versions by fingerprint.** A card is current if its (seat, photo version) matches the candidate's. Re-running a batch skips current cards. A crashed `GENERATING` row is finished under the same version, so there are no gaps and no duplicates.
 
 ---
@@ -184,7 +186,7 @@ Run with `docker compose run --rm tests npm run scenario -- all --seed 42`. Ever
 | 11 | Scoring worker crash during re-score | **Pass** | Worker killed mid-run; every sheet scored exactly once |
 | 12 | Results at the minute; lookups without scoring | **Pass** | 20/20 hidden at T−2s, visible at T; 403 cross-candidate; scoring-api and scoring-worker held down (`chaos:down`) while 200 lookups all answer |
 | 13 | SMS 100/s with silent drops; reach everyone; no duplicates | **Pass** | 1,500 notified in 36 s; the 41 silent drops recovered via WhatsApp; worker killed mid-run; 0 duplicates |
-| 14 | Corrected revision, departments notified, one down for a day | **Pass** | Injected sign error in shift 2 normalisation; ranks changed; 8 departments notified; the down one delivered after 6 attempts across a (virtual) day; pull API works |
+| 14 | Corrected revision, departments notified, one down for a day | **Pass** | Injected sign error in shift 2 normalisation; ranks changed; 8 departments notified; the down one delivered after 6 attempts across a (virtual) day; pull API works; selection QR codes from revision 1 that revision 2 withdrew or moved now check as NOT VALID, unchanged ones stay valid |
 | 15 | Late, out-of-order attendance | **Pass** | Stale and repeated records ignored; 3 absent candidates' sheets flagged, not scored; others publish |
 | 16 | Corrupt image does not block | **Pass** | 3 corrupt flagged + alerted; everything else processed; rescans recovered |
 | 17 | Event shape change, old and new side by side | **Pass** | v1 and v2 replicas in one group; each compatible event handled once; breaking v3 left pending |

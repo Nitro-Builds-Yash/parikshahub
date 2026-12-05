@@ -12,7 +12,7 @@ import { SCHEMA } from "./schema.js";
 // candidate count. Decision D18 (solution.md): candidates are matched to
 // departments in merit order, round-robin, standing in for real post preferences.
 const DEPARTMENTS = Number(process.env.DEPARTMENTS ?? 40);
-const postsFor = (rows: number) => Number(process.env.POSTS ?? Math.max(20, Math.ceil(rows * 0.0036)));
+export const postsFor = (rows: number) => Number(process.env.POSTS ?? Math.max(20, Math.ceil(rows * 0.0036)));
 export const departmentFor = (rank: number) => `DEPT-${String(((rank - 1) % DEPARTMENTS) + 1).padStart(2, "0")}`;
 
 async function selection(revision: number) {

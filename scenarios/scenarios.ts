@@ -364,6 +364,12 @@ export const scenarios: Scenario[] = [
         const r = await one(`select count(*)::int n, count(*) filter (where status = 'DELIVERED')::int d from notifications.dept_messages where revision = 1`);
         return r.n > 0 && r.n === r.d;
       }, 60_000, 1000);
+      // Selection QR codes issued in revision 1 (invariant 8 is checked after the correction).
+      const sel1 = new Map<string, any>();
+      for (const r of await q(`select candidate_id from results.result_rows where revision = 1 order by rank, candidate_id limit 60`)) {
+        const body = (await api("GET", `${U.results}/results/${r.candidate_id}`, undefined, await candidateToken(r.candidate_id))).body;
+        if (body?.selection?.token) sel1.set(r.candidate_id, body.selection);
+      }
       // Every department goes down; one stays down for a day.
       const depts = [...Array(8)].map((_, i) => `DEPT-0${i + 1}`);
       await sim("POST", "/departments/control/down", { departments: depts, down: true });
@@ -376,6 +382,16 @@ export const scenarios: Scenario[] = [
         return r.length > 0 && r.map((x: any) => x.department as string);
       }, 180_000, 1000);
       const stuck = affected[0];
+      // Invariant 8 for selections: a revision-1 selection that revision 2 withdrew or moved shows as not valid,
+      // on the candidate's page and in its QR check; one that still stands stays valid.
+      let withdrawn = 0, kept = 0;
+      for (const [cid, s1] of sel1) {
+        const chk = (await api("GET", `${U.results}/selection/verify/${s1.token}`)).body;
+        const now2 = (await api("GET", `${U.results}/results/${cid}`, undefined, await candidateToken(cid))).body.selection;
+        if (now2.status === "SELECTED" && now2.department === s1.department) { assert(chk.valid, `${cid}: unchanged selection still valid`); kept++; }
+        else { assert(!chk.valid, `${cid}: withdrawn/moved selection shows as not valid in its QR`); assert(now2.status !== "SELECTED" || now2.department !== s1.department, "candidate page shows the change"); withdrawn++; }
+      }
+      log(`selection QR codes from revision 1: ${kept} still valid, ${withdrawn} now not valid`);
       await sim("POST", "/departments/control/down", { departments: depts.filter((d) => d !== stuck), down: false });
       log(`departments affected by revision 2: ${affected.join(", ")}; ${stuck} stays down`);
       await waitFor("others delivered", async () => (await one(`select count(*)::int n from notifications.dept_messages where revision = 2 and status <> 'DELIVERED'`)).n === 1, 60_000, 1000);
@@ -395,7 +411,7 @@ export const scenarios: Scenario[] = [
       assert(res.revisions.length === 2 && res.revisions[1].reason.startsWith("Correction"), "candidate sees both revisions with the reason");
       await waitFor("changed candidates notified", async () => (await one(`select count(*)::int n from notifications.notifications x where ref = '2'
         and not exists (select 1 from notifications.deliveries d where d.notification_id = x.id and d.status = 'DELIVERED')`)).n === 0, 180_000, 1000);
-      return `${changed.n} ranks changed; ${affected.length} departments notified; ${stuck} delivered after ${m.attempts} attempts across a day; candidates see revision history`;
+      return `${changed.n} ranks changed; ${affected.length} departments notified; ${stuck} delivered after ${m.attempts} attempts across a day; candidates see revision history; withdrawn selections show NOT VALID`;
     },
   },
   {

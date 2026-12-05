@@ -9,7 +9,7 @@ import { call, type Session } from "./api";
 import { Candidate } from "./Candidate";
 import { Staff } from "./Staff";
 import { Desk } from "./Desks";
-import { Verify } from "./Verify";
+import { Verify, VerifySelection } from "./Verify";
 import { RollGrid } from "./omr";
 import { BubbleCursor, BubbleField, Preloader, Scramble, SplitWords, Marquee, ScrubText, useInView, useScrollVar, useTilt } from "./fx";
 
@@ -134,7 +134,8 @@ function HowStep({ i, t, k, d }: { i: number; t: string; k: string; d: string })
 
 function App() {
   const [s, setS] = useState<Session>(() => { try { return JSON.parse(sessionStorage.getItem("ph") ?? "null"); } catch { return null; } });
-  const verify = location.pathname.match(/^\/verify\/(.+)$/)?.[1];
+  const selCheck = location.pathname.match(/^\/selection\/(.+)$/)?.[1];
+  const verify = location.pathname.match(/^\/verify\/(.+)$/)?.[1] ?? selCheck;
   const out = () => { sessionStorage.removeItem("ph"); setS(null); };
   return (
     <>
@@ -148,7 +149,7 @@ function App() {
       </header>
       <div className={s && !verify && s.role !== "candidate" ? "ops" : ""}>
       <main>
-        {verify ? <Verify token={decodeURIComponent(verify)} /> : !s ? <Login onIn={setS} /> : s.role === "candidate" ? <Candidate s={s} /> : s.role === "controller" ? <Staff s={s} /> : <Desk s={s} />}
+        {selCheck ? <VerifySelection token={decodeURIComponent(selCheck)} /> : verify ? <Verify token={decodeURIComponent(verify)} /> : !s ? <Login onIn={setS} /> : s.role === "candidate" ? <Candidate s={s} /> : s.role === "controller" ? <Staff s={s} /> : <Desk s={s} />}
       </main>
       <footer className="foot" style={{ maxWidth: 1100, margin: "0 auto", padding: "16px 24px 48px" }}><span>Saptagiri State Recruitment Board is fictional, built for the Algohire assessment.</span><span>Results publish for everyone at the same minute.</span></footer>
       </div>
