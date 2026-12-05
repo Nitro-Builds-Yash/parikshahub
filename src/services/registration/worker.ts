@@ -8,12 +8,25 @@ import { httpJson } from "../../shared/http.js";
 import { config } from "../../shared/config.js";
 import { log } from "../../shared/logger.js";
 import { SCHEMA } from "./schema.js";
-import { reconcileOrder, applyGatewayResult } from "./payments.js";
+import { reconcileOrder, applyGatewayResult, refundUpheldObjection } from "./payments.js";
+import { subscribe } from "../../shared/consumer.js";
 
 enableChaos();
 await runMigrations(SCHEMA);
 await startClock();
 startRelay(SCHEMA);
+
+subscribe({
+  schema: SCHEMA,
+  group: "registration",
+  handlers: {
+    "objection.decided": async (tx, e) => {
+      if (!e.data.upheld) return;
+      const refundId = await refundUpheldObjection(tx, e.data.orderId);
+      if (refundId) return () => enqueue("registration-refunds", "refund", { refundId }, { jobId: `refund:${refundId}` });
+    },
+  },
+});
 
 // Reconciler: every 10 s, ask the gateway about orders stuck in PENDING.
 await queue("registration-reconcile").upsertJobScheduler("sweep", { every: 10_000 }, { name: "sweep" });

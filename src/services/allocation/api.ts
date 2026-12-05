@@ -96,13 +96,23 @@ app.get("/admin/assignments", auth("controller", "hub"), async (req, res) => {
 });
 
 // --- admit cards ---
+// Single-flight: under a burst, one request recomputes the progress figure and
+// everyone else awaits that same promise (no cache stampede on the count).
+let inflight: Promise<any> | null = null;
+let local: { at: number; v: any } = { at: 0, v: null };
 async function cardProgress() {
+  if (Date.now() - local.at < 2000) return local.v;
+  inflight ??= computeProgress().finally(() => (inflight = null));
+  return inflight;
+}
+async function computeProgress() {
   const cached = await redis().get("alloc:card_progress");
-  if (cached) return JSON.parse(cached);
+  if (cached) { local = { at: Date.now(), v: JSON.parse(cached) }; return local.v; }
   const { rows } = await db.execute(sql`select cr.total, (select count(distinct candidate_id) from allocation.admit_cards where status = 'READY' and run_id = cr.alloc_run_id) as ready
     from allocation.card_runs cr join allocation.runs r on r.id = cr.alloc_run_id and r.status = 'ACTIVE'`);
   const p = rows[0] ? { total: Number((rows[0] as any).total), ready: Number((rows[0] as any).ready) } : null;
   await redis().set("alloc:card_progress", JSON.stringify(p), "EX", 5);
+  local = { at: Date.now(), v: p };
   return p;
 }
 
@@ -111,9 +121,11 @@ async function cardProgress() {
 app.get("/candidates/:id/admit-card", auth(), async (req, res) => {
   const id = String(req.params.id);
   if (!sameCandidate(req, id)) throw new HttpError(403, "forbidden");
-  const card = (await db.execute(sql`select version, status, ready_at from allocation.admit_cards where candidate_id = ${id} order by version desc limit 1`)).rows[0] as any;
-  const seat = (await db.execute(sql`select 1 from allocation.runs r join allocation.assignments a on a.run_id = r.id where r.status = 'ACTIVE' and a.candidate_id = ${id}`)).rows[0];
-  if (!seat) return res.json({ status: "NOT_ALLOCATED" });
+  const row = (await db.execute(sql`select ac.version, ac.status, ac.ready_at, exists (select 1 from allocation.runs r join allocation.assignments a on a.run_id = r.id
+      where r.status = 'ACTIVE' and a.candidate_id = ${id}) as seated
+    from (select 1) one left join lateral (select * from allocation.admit_cards where candidate_id = ${id} order by version desc limit 1) ac on true`)).rows[0] as any;
+  if (!row.seated) return res.json({ status: "NOT_ALLOCATED" });
+  const card = row.version ? row : null;
   if (card?.status === "READY") return res.json({ status: "READY", version: card.version, readyAt: card.ready_at, download: `/candidates/${id}/admit-card/pdf` });
   res.json({ status: card ? "GENERATING" : "QUEUED", progress: await cardProgress(), message: "Your admit card is being generated. Please check back shortly." });
 });

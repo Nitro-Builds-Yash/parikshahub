@@ -1,4 +1,5 @@
-import { text, integer, date, timestamp, serial, primaryKey, index, jsonb, unique, numeric } from "drizzle-orm/pg-core";
+import { text, integer, date, timestamp, serial, primaryKey, index, jsonb, unique, numeric, boolean } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { outboxTables } from "../../shared/outbox.js";
 
 export const SCHEMA = "scoring";
@@ -113,3 +114,26 @@ export const publications = s.table("publications", {
   rows: integer("rows").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// Answer-key objections (paid). Decided once, when the shift's FINAL key is
+// published: upheld if the final key changed or dropped that question.
+export const objections = s.table("objections", {
+  orderId: text("order_id").primaryKey(),
+  applicantId: text("applicant_id").notNull(),
+  shift: integer("shift").notNull(),
+  question: integer("question").notNull(),
+  status: text("status").notNull().default("FILED"), // FILED -> UPHELD | REJECTED
+  decidedKeyId: integer("decided_key_id"),
+  filedAt: timestamp("filed_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("objections_open").on(t.shift).where(sql`status = 'FILED'`)]);
+
+// Attendance from centres. Records may arrive hours late and out of order;
+// the highest sequence number per (candidate, shift) wins.
+export const attendance = s.table("attendance", {
+  candidateId: text("candidate_id").notNull(),
+  shift: integer("shift").notNull(),
+  centreId: text("centre_id").notNull(),
+  present: boolean("present").notNull(),
+  seq: integer("seq").notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.candidateId, t.shift] })]);

@@ -10,7 +10,7 @@ import { startClock, now } from "../../shared/clock.js";
 import { ensureBucket, putObject } from "../../shared/s3.js";
 import { rng, syntheticApplicant } from "../../shared/seed.js";
 import { SCHEMA } from "./schema.js";
-import { applyGatewayResult, emitApplicantReady, payExamFee } from "./payments.js";
+import { applyGatewayResult, emitApplicantReady, payExamFee, payOrder, objectionPurpose, OBJECTION_FEE_PAISE } from "./payments.js";
 import { DEFAULT_PHOTO } from "../../shared/photo.js";
 
 await runMigrations(SCHEMA);
@@ -89,6 +89,24 @@ app.post("/applicants/:id/fee/pay", auth("candidate"), async (req, res) => {
   if ((rows[0] as any).fee_status === "WAIVED") return res.json({ status: "WAIVED" });
   const r = await payExamFee(id);
   res.status(r.status === "PAID" ? 200 : 202).json(r);
+});
+
+// Answer-key objection: ₹100 per question. Payment is the same idempotent flow
+// as the exam fee; scoring records the objection when payment.confirmed arrives.
+app.post("/applicants/:id/objections", auth("candidate"), async (req, res) => {
+  const id = String(req.params.id);
+  if (!sameCandidate(req, id)) throw new HttpError(403, "forbidden");
+  const b = z.object({ shift: z.number().int().min(1).max(3), question: z.number().int().min(1).max(150) }).parse(req.body);
+  const r = await payOrder(id, objectionPurpose(b.shift, b.question), OBJECTION_FEE_PAISE);
+  res.status(r.status === "PAID" ? 200 : 202).json({ ...r, feePaise: OBJECTION_FEE_PAISE });
+});
+
+app.get("/applicants/:id/payments", auth(), async (req, res) => {
+  const id = String(req.params.id);
+  if (!sameCandidate(req, id)) throw new HttpError(403, "forbidden");
+  const { rows } = await db.execute(sql`select o.purpose, o.amount_paise, o.status, o.created_at, r.status as refund_status, r.reason as refund_reason
+    from registration.payment_orders o left join registration.refunds r on r.order_id = o.id and r.txn_id = o.gateway_txn_id where o.applicant_id = ${id} order by o.created_at`);
+  res.json(rows);
 });
 
 // Photo update: new version in object storage + event. Allocation reacts by

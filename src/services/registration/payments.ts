@@ -95,10 +95,17 @@ export async function emitApplicantReady(tx: Tx, a: any) {
 // only the caller that moves the order CREATED/FAILED -> PENDING talks to the
 // gateway's charge API. Everyone else (and every retry of a PENDING order)
 // asks the gateway for status instead of charging again.
-export async function payExamFee(applicantId: string) {
+export const payExamFee = (applicantId: string) => payOrder(applicantId, "EXAM_FEE", EXAM_FEE_PAISE);
+
+// ₹100 per question objected to. One order per (applicant, shift, question),
+// so objecting to the same question twice cannot charge twice.
+export const OBJECTION_FEE_PAISE = 100_00;
+export const objectionPurpose = (shift: number, q: number) => `OBJECTION:${shift}:${q}`;
+
+export async function payOrder(applicantId: string, purpose: string, amountPaise: number) {
   await db.execute(sql`insert into registration.payment_orders (applicant_id, purpose, amount_paise)
-    values (${applicantId}, 'EXAM_FEE', ${EXAM_FEE_PAISE}) on conflict (applicant_id, purpose) do nothing`);
-  const { rows } = await db.execute(sql`select * from registration.payment_orders where applicant_id = ${applicantId} and purpose = 'EXAM_FEE'`);
+    values (${applicantId}, ${purpose}, ${amountPaise}) on conflict (applicant_id, purpose) do nothing`);
+  const { rows } = await db.execute(sql`select * from registration.payment_orders where applicant_id = ${applicantId} and purpose = ${purpose}`);
   const order = rows[0] as any;
   if (order.status === "PAID") return { orderId: order.id, status: "PAID" };
 
@@ -149,4 +156,14 @@ export async function reconcileOrder(orderId: string): Promise<string> {
     finalStatus = (await applyGatewayResult(orderId, null, "FAILED", "query")).order.status;
   }
   return finalStatus;
+}
+
+// An upheld objection is refunded exactly once: the refund is keyed by the
+// order's captured transaction id (unique), like any other refund.
+export async function refundUpheldObjection(tx: Tx, orderId: string) {
+  const o = (await tx.execute(sql`select * from registration.payment_orders where id = ${orderId} for update`)).rows[0] as any;
+  if (!o || o.status !== "PAID" || !o.gateway_txn_id) throw new Error(`objection order ${orderId} not paid`);
+  const r = await tx.execute(sql`insert into registration.refunds (txn_id, order_id, amount_paise, reason)
+    values (${o.gateway_txn_id}, ${orderId}, ${o.amount_paise}, 'objection upheld') on conflict (txn_id) do nothing returning id`);
+  return (r.rows[0] as any)?.id as string | undefined;
 }

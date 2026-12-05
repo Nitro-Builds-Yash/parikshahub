@@ -8,7 +8,7 @@ import { startClock } from "../../shared/clock.js";
 import { ensureBucket } from "../../shared/s3.js";
 import { log } from "../../shared/logger.js";
 import { SCHEMA } from "./schema.js";
-import { readOne, scoreSerials, planRescore, publish } from "./pipeline.js";
+import { readOne, scoreSerials, planRescore, publish, decideObjections } from "./pipeline.js";
 
 enableChaos();
 await runMigrations(SCHEMA);
@@ -22,6 +22,13 @@ subscribe({
   handlers: {
     "applicant.ready": async (tx, e) => {
       await tx.execute(sql`insert into scoring.candidates (id, dob) values (${e.data.applicantId}, ${e.data.dob}) on conflict do nothing`);
+    },
+    // A paid objection. Filed late (final key already out)? Decided at once.
+    "payment.confirmed": async (tx, e) => {
+      const m = /^OBJECTION:(\d):(\d+)$/.exec(e.data.purpose);
+      if (!m) return;
+      await tx.execute(sql`insert into scoring.objections (order_id, applicant_id, shift, question) values (${e.data.orderId}, ${e.data.applicantId}, ${Number(m[1])}, ${Number(m[2])}) on conflict do nothing`);
+      await decideObjections(tx, Number(m[1]));
     },
   },
 });

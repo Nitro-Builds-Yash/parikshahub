@@ -21,10 +21,16 @@ export type Handler = (tx: Tx, env: Envelope<any>) => Promise<void | (() => Prom
 //   and an alert is logged; it no longer blocks anything behind it.
 const MAX_DELIVERIES = 5;
 
-export function subscribe(opts: { schema: string; group: string; handlers: Partial<Record<EventType, Handler>> }) {
+export function subscribe(opts: {
+  schema: string;
+  group: string;
+  handlers: Partial<Record<EventType, Handler>>;
+  known?: Partial<Record<EventType, number>>; // pretend to be an older build (scenario 17)
+  consumerName?: string;
+}) {
   const types = Object.keys(opts.handlers) as EventType[];
   const keys = types.map(streamKey);
-  const consumerName = `${os.hostname()}-${process.pid}`;
+  const consumerName = opts.consumerName ?? `${os.hostname()}-${process.pid}`;
   const conn = newRedis(); // blocking reads need their own connection
   let stopped = false;
 
@@ -32,7 +38,7 @@ export function subscribe(opts: { schema: string; group: string; handlers: Parti
     const raw = JSON.parse(fields[1]) as Envelope;
     const type = raw.type as EventType;
     try {
-      const known = Number(process.env[`EVENT_MAX_VERSION_${type.replace(/\W/g, "_").toUpperCase()}`] ?? latestVersion(type));
+      const known = opts.known?.[type] ?? Number(process.env[`EVENT_MAX_VERSION_${type.replace(/\W/g, "_").toUpperCase()}`] ?? latestVersion(type));
       const decision = readDecision(raw, known);
       if (decision === "wait") {
         // A newer, breaking shape. Leave it pending (not acked) so an upgraded

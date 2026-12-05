@@ -8,7 +8,7 @@ import { startClock } from "../../shared/clock.js";
 import { ensureBucket } from "../../shared/s3.js";
 import { enqueue } from "../../shared/queue.js";
 import { SCHEMA } from "./schema.js";
-import { openBatch, batchStatus, receiveSheet, manualRead, publishKey, readiness } from "./pipeline.js";
+import { openBatch, batchStatus, receiveSheet, manualRead, publishKey, readiness, recordAttendance } from "./pipeline.js";
 import { explainChange } from "./score.js";
 
 await runMigrations(SCHEMA);
@@ -30,6 +30,16 @@ app.put("/hubs/:hub/batches/:batch/sheets/:serial", auth("hub"), express.raw({ t
   if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, "send the image bytes with content-type application/octet-stream");
   const r = await receiveSheet(String(req.params.hub), String(req.params.batch), String(req.params.serial), req.body);
   res.status(r.duplicate ? 200 : 201).json(r);
+});
+
+// --- attendance from centres (scenario 15) ---
+app.post("/centres/:centreId/attendance", auth("hub", "controller"), async (req, res) => {
+  const b = z.object({ shift: z.number().int().min(1).max(3), seq: z.number().int().positive(), records: z.array(z.object({ candidateId: z.string(), present: z.boolean() })).max(5000) }).parse(req.body);
+  res.json(await recordAttendance(String(req.params.centreId), b.shift, b.seq, b.records));
+});
+
+app.get("/admin/objections", auth("controller", "expert"), async (_req, res) => {
+  res.json((await db.execute(sql`select shift, question, status, count(*)::int n from scoring.objections group by 1, 2, 3 order by 1, 2, 3`)).rows);
 });
 
 // --- review queue (scenario 8) ---

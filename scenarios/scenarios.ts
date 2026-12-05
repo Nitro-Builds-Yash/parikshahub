@@ -148,6 +148,55 @@ export const scenarios: Scenario[] = [
     },
   },
   {
+    id: "s09",
+    title: "Objections filed and paid (Rs 100/question); upheld ones refunded exactly once",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      await uploadAllSheets(seed);
+      const prov = await publishKeys("PROVISIONAL");
+      await waitScored(prov);
+      // Shift-1 candidates object: some to questions the final key will change (10, 20, 30, 40), some to one it won't (55).
+      const cands = (await q(`select a.candidate_id from allocation.runs r join allocation.assignments a on a.run_id = r.id join allocation.seats s on s.id = a.seat_id
+        where r.status = 'ACTIVE' and s.shift = 1 order by a.candidate_id limit 120`)).map((r: any) => r.candidate_id as string);
+      const QS = [10, 20, 30, 40, 55];
+      // Gateway misbehaves throughout: duplicate callbacks; one charge times out.
+      await gw("/control/faults", { duplicateCallback: true, timeoutNext: 1 });
+      let filed = 0;
+      for (let i = 0; i < cands.length; i++) {
+        const t = await candidateToken(cands[i]);
+        for (const qn of [QS[i % 5], QS[(i + 2) % 5]]) {
+          await api("POST", `${U.registration}/applicants/${cands[i]}/objections`, { shift: 1, question: qn }, t);
+          filed++;
+        }
+        // An impatient candidate submits the same objection again: must not be charged twice.
+        if (i % 10 === 0) await api("POST", `${U.registration}/applicants/${cands[i]}/objections`, { shift: 1, question: QS[i % 5] }, t);
+      }
+      await waitFor("all objections recorded", async () => (await one(`select count(*)::int n from scoring.objections`)).n === filed, 120_000, 1000);
+      log(`${filed} objections filed and paid`);
+      const fin = await publishKeys("FINAL", (shift, items) => {
+        if (shift !== 1) return;
+        for (const qn of [10, 20, 30]) items[qn - 1].accept = [({ A: "B", B: "C", C: "D", D: "A" } as any)[items[qn - 1].accept[0]]];
+        items[39].dropped = true;
+      });
+      await waitScored(fin);
+      const upheld = (await one(`select count(*)::int n from scoring.objections where status = 'UPHELD'`)).n;
+      await waitFor("upheld objections refunded", async () => (await one(`select count(*)::int n from registration.refunds where reason = 'objection upheld' and status = 'DONE'`)).n === upheld, 120_000, 1000);
+      // Replay every objection decision event: still exactly one refund each.
+      for (const [, f] of (await redis.xrange("ev:objection.decided", "-", "+")) as [string, string[]][]) await redis.xadd("ev:objection.decided", "*", "e", f[1]);
+      await sleep(3000);
+      const ledger = (await sim("GET", "/gateway/control/ledger")).body;
+      const byTxn = new Map<string, number>();
+      for (const r of ledger.refunds) byTxn.set(r.txnId, (byTxn.get(r.txnId) ?? 0) + 1);
+      const objRefunds = await q(`select r.txn_id from registration.refunds r where reason = 'objection upheld'`);
+      assert(objRefunds.length === upheld && objRefunds.every((r: any) => byTxn.get(r.txn_id) === 1), "each upheld objection refunded once at the gateway");
+      const rejectedRefunded = await one(`select count(*)::int n from scoring.objections o join registration.refunds r on r.order_id::text = o.order_id where o.status = 'REJECTED' and r.reason = 'objection upheld'`);
+      assert(rejectedRefunded.n === 0, "no rejected objection refunded");
+      const orders = await one(`select count(*)::int n from registration.payment_orders where purpose like 'OBJECTION:%'`);
+      assert(orders.n === filed, "a repeated objection did not create a second order");
+      return `${filed} objections paid; ${upheld} upheld and refunded exactly once (events replayed); ${filed - upheld} rejected, none refunded`;
+    },
+  },
+  {
     id: "s10",
     title: "Revised key changes 3 answers and drops 1: affected sheets re-scored, re-normalised, explained",
     async run({ seed, n }) {
@@ -304,6 +353,100 @@ export const scenarios: Scenario[] = [
       await waitFor("changed candidates notified", async () => (await one(`select count(*)::int n from notifications.notifications x where ref = '2'
         and not exists (select 1 from notifications.deliveries d where d.notification_id = x.id and d.status = 'DELIVERED')`)).n === 0, 180_000, 1000);
       return `${changed.n} ranks changed; ${affected.length} departments notified; ${stuck} delivered after ${m.attempts} attempts across a day; candidates see revision history`;
+    },
+  },
+  {
+    id: "s15",
+    title: "Attendance arrives hours late and out of order; a sheet for an absent candidate is flagged, not scored",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      await uploadAllSheets(seed);
+      const prov = await publishKeys("PROVISIONAL");
+      await waitScored(prov);
+      const ht = await staff("hub");
+      const centre = (await one(`select s.centre_id, s.shift from allocation.runs r join allocation.assignments a on a.run_id = r.id join allocation.seats s on s.id = a.seat_id
+        where r.status = 'ACTIVE' group by 1, 2 having count(*) > 5 order by 1 limit 1`));
+      const ids = (await q(`select a.candidate_id from allocation.runs r join allocation.assignments a on a.run_id = r.id join allocation.seats s on s.id = a.seat_id
+        where r.status = 'ACTIVE' and s.centre_id = $1 and s.shift = $2 order by 1`, [centre.centre_id, centre.shift])).map((r: any) => r.candidate_id as string);
+      const absent = ids.slice(0, 3);
+      // The centre was offline: hours pass, then seq 2 (corrected: 3 absent) arrives BEFORE seq 1 (everyone present).
+      await setClock(new Date(Date.now() + 5 * 3600_000).toISOString());
+      const url = `${U.scoring}/centres/${centre.centre_id}/attendance`;
+      const r2 = (await api("POST", url, { shift: centre.shift, seq: 2, records: ids.map((c) => ({ candidateId: c, present: !absent.includes(c) })) }, ht)).body;
+      const r1 = (await api("POST", url, { shift: centre.shift, seq: 1, records: ids.map((c) => ({ candidateId: c, present: true })) }, ht)).body;
+      const r2again = (await api("POST", url, { shift: centre.shift, seq: 2, records: ids.map((c) => ({ candidateId: c, present: !absent.includes(c) })) }, ht)).body;
+      log("seq 2:", JSON.stringify(r2), "late seq 1:", JSON.stringify(r1), "seq 2 again:", JSON.stringify(r2again));
+      assert(r1.applied === 0 && r2again.applied === 0, "stale or repeated attendance changes nothing");
+      const flagged = await q(`select candidate_id from scoring.sheets where status = 'FLAGGED' order by 1`);
+      assert(flagged.length === 3 && flagged.every((f: any) => absent.includes(f.candidate_id)), "exactly the 3 absent candidates' sheets flagged");
+      const fin = await publishKeys("FINAL");
+      await waitScored(fin);
+      const ready = (await api("GET", `${U.scoring}/admin/readiness`, undefined, await staff("controller"))).body;
+      assert(ready.ready && ready.withheld === 3, "the rest can publish; 3 withheld");
+      const scoredFlagged = await one(`select count(*)::int n from scoring.marks m join scoring.sheets s on s.serial = m.serial where s.status = 'FLAGGED' and m.key_id = any($1::int[])`, [fin]);
+      assert(scoredFlagged.n === 0, "flagged sheets not scored against the final key");
+      return `stale/out-of-order records ignored; 3 sheets of absent candidates flagged and not scored; publication not blocked (3 withheld)`;
+    },
+  },
+  {
+    id: "s06",
+    title: "Thousands ask where their admit card is while generation runs; they see their status and nothing falls over",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      const ids = (await q(`select candidate_id from allocation.assignments order by random() limit 200`)).map((r: any) => r.candidate_id as string);
+      const toks = await Promise.all(ids.map(candidateToken));
+      const lat: number[] = [];
+      let errors = 0, total = 0;
+      const statuses = new Map<string, number>();
+      const ready0 = (await one(`select count(*)::int n from allocation.admit_cards where status = 'READY'`)).n;
+      for (let round = 0; round < 10; round++) {
+        await Promise.all(Array.from({ length: 300 }, async (_, i) => {
+          const k = (round * 300 + i) % ids.length;
+          const t0 = performance.now();
+          const r = await api("GET", `${U.allocation}/candidates/${ids[k]}/admit-card`, undefined, toks[k]).catch(() => ({ status: 0, body: null as any }));
+          lat.push(performance.now() - t0);
+          total++;
+          if (r.status !== 200) errors++;
+          else statuses.set(r.body.status, (statuses.get(r.body.status) ?? 0) + 1);
+        }));
+      }
+      const ready1 = (await one(`select count(*)::int n from allocation.admit_cards where status = 'READY'`)).n;
+      lat.sort((a, b) => a - b);
+      const p99 = lat[Math.floor(lat.length * 0.99)];
+      log(`${total} status requests, errors ${errors}, p50 ${lat[Math.floor(lat.length / 2)].toFixed(0)}ms p99 ${p99.toFixed(0)}ms; statuses ${JSON.stringify(Object.fromEntries(statuses))}; cards ${ready0} -> ${ready1} meanwhile`);
+      assert(errors === 0, "no failed status requests");
+      assert(ready1 > ready0, "generation kept going under the load");
+      await waitForCards(n);
+      return `${total} concurrent status checks during generation, 0 errors, p99 ${p99.toFixed(0)} ms; generation progressed ${ready0} -> ${ready1}`;
+    },
+  },
+  {
+    id: "s17",
+    title: "An event changes shape; consumers on the old and new versions run side by side and nothing breaks",
+    async run({ seed, log }) {
+      const { subscribe } = await import("../src/shared/consumer.js");
+      const { makeEnvelope } = await import("../src/shared/events.js");
+      const seen = { legacy: [] as string[], current: [] as string[], waited: 0 };
+      const handler = (who: "legacy" | "current") => async (_tx: any, e: any) => { seen[who].push(`${e.data.applicantId}:v${e.version}:${"phone" in e.data ? "phone" : "no-phone"}`); };
+      // Two replicas of one consumer group: one built when applicant.ready was v1, one current (v2).
+      const stopA = subscribe({ schema: "scoring", group: `s17-${seed}`, consumerName: "legacy-v1", known: { "applicant.ready": 1 }, handlers: { "applicant.ready": handler("legacy") } });
+      const stopB = subscribe({ schema: "scoring", group: `s17-${seed}`, consumerName: "current-v2", handlers: { "applicant.ready": handler("current") } });
+      // Registration (current) emits v2 events with minReader 1: additive, safe for old readers.
+      for (let i = 0; i < 6; i++)
+        await api("POST", `${U.registration}/applicants`, { name: `Version ${i}`, dob: "2001-01-01", email: `v${i}@example.test`, phone: `900000000${i}`, districtPrefs: ["D01", "D02", "D03"], feeWaiver: true });
+      // And one breaking v3 that only a newer build may read (minReader 3) is published by hand.
+      const env = { ...makeEnvelope("applicant.ready", { applicantId: "APP-BREAKING", name: "x", dob: "2001-01-01", districtPrefs: ["D01", "D02", "D03"], needsGroundFloor: false, needsScribe: false, appliedAt: new Date().toISOString(), photoKey: "photos/default.png", photoVersion: 1, phone: null, email: null }), version: 3, minReader: 3 };
+      await redis.xadd("ev:applicant.ready", "*", "e", JSON.stringify(env));
+      await waitFor("6 compatible events handled once each", async () => seen.legacy.length + seen.current.length >= 6, 60_000, 500);
+      await sleep(5000);
+      stopA(); stopB();
+      const all = [...seen.legacy, ...seen.current];
+      log(`legacy handled ${seen.legacy.length}, current handled ${seen.current.length}: ${all.join(", ")}`);
+      assert(all.filter((x) => x.startsWith("APP-BREAKING")).length === 0, "nobody misread the breaking v3 event (left pending for a v3 build)");
+      assert(all.length === 6 && new Set(all.map((x) => x.split(":")[0])).size === 6, "every compatible event handled exactly once across both versions");
+      const realOk = await one(`select count(*)::int n from allocation.candidates where name like 'Version %'`);
+      assert(realOk.n === 6, "real services kept consuming the new shape");
+      return `v2 events (additive) read by both v1 and v2 replicas, each once; breaking v3 left pending for an upgraded build; services unaffected`;
     },
   },
   {

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { db, textArray, intArray } from "../../shared/db.js";
+import { db, textArray, intArray, type Tx } from "../../shared/db.js";
 import { emit } from "../../shared/outbox.js";
 import { getObject, putObject } from "../../shared/s3.js";
 import { enqueue, queue, PRIORITY } from "../../shared/queue.js";
@@ -85,13 +85,15 @@ export async function readOne(serial: string) {
     await db.execute(sql`update scoring.sheets set status = 'CORRUPT', problem = 'serial in image does not match upload' where serial = ${serial}`);
     return { corrupt: "serial mismatch" };
   }
-  const status = r.kind === "review" ? "NEEDS_REVIEW" : "READ";
+  // Scenario 15: a sheet for a candidate marked absent is flagged, not scored.
+  const absent = (await db.execute(sql`select 1 from scoring.attendance where candidate_id = ${r.candidateId} and shift = ${r.shift} and not present`)).rows.length > 0;
+  const status = absent ? "FLAGGED" : r.kind === "review" ? "NEEDS_REVIEW" : "READ";
   try {
     await db.transaction(async (tx) => {
       await tx.execute(sql`insert into scoring.reads (serial, answers, source, unreadable) values (${serial}, ${JSON.stringify(r.answers)}::jsonb, 'OMR',
         ${r.kind === "review" ? JSON.stringify(r.unreadable) : null}::jsonb) on conflict do nothing`);
       await tx.execute(sql`update scoring.sheets set status = ${status}, candidate_id = ${r.candidateId}, shift = ${r.shift},
-        problem = ${r.kind === "review" ? `questions ${r.unreadable.join(",")} unreadable by machine` : null} where serial = ${serial}`);
+        problem = ${absent ? "sheet uploaded for a candidate marked absent" : r.kind === "review" ? `questions ${r.unreadable.join(",")} unreadable by machine` : null} where serial = ${serial}`);
     });
   } catch (e: any) {
     if (e?.cause?.code !== "23505" && e?.code !== "23505") throw e;
@@ -130,6 +132,59 @@ export async function manualRead(serial: string, answers: Answer[], reviewer: st
   return scoreSerials([serial], sh.shift);
 }
 
+// ---------- attendance (scenario 15) ----------
+// Centres send attendance whenever they get connectivity: hours late, in any
+// order, possibly twice. Per (candidate, shift) the highest seq wins, so a
+// stale record can never overwrite a newer one. A sheet whose candidate is
+// (now) absent is FLAGGED and leaves scoring; if a later record says present,
+// the sheet is read and scored again.
+export async function recordAttendance(centreId: string, shift: number, seq: number, records: { candidateId: string; present: boolean }[]) {
+  const applied = await db.execute(sql`
+    insert into scoring.attendance (candidate_id, shift, centre_id, present, seq)
+    select x."candidateId", ${shift}, ${centreId}, x.present, ${seq} from jsonb_to_recordset(${JSON.stringify(records)}::jsonb) as x("candidateId" text, present boolean)
+    on conflict (candidate_id, shift) do update set present = excluded.present, seq = excluded.seq, centre_id = excluded.centre_id, received_at = now()
+      where scoring.attendance.seq < excluded.seq
+    returning candidate_id, present`);
+  const rows = applied.rows as any[];
+  const absent = rows.filter((r) => !r.present).map((r) => r.candidate_id);
+  const present = rows.filter((r) => r.present).map((r) => r.candidate_id);
+  const flagged = absent.length ? (await db.execute(sql`update scoring.sheets set status = 'FLAGGED', problem = 'sheet uploaded for a candidate marked absent'
+    where candidate_id = any(${textArray(absent)}) and shift = ${shift} and status in ('READ','NEEDS_REVIEW') returning serial`)).rows.length : 0;
+  const unflagged = present.length ? (await db.execute(sql`update scoring.sheets set status = 'RECEIVED', problem = null
+    where candidate_id = any(${textArray(present)}) and shift = ${shift} and status = 'FLAGGED' returning serial, sha256`)).rows as any[] : [];
+  if (unflagged.length) await db.execute(sql`delete from scoring.reads where serial = any(${textArray(unflagged.map((u) => u.serial))})`);
+  for (const u of unflagged) await enqueue("scoring", "read", { serial: u.serial }, { jobId: `read:${u.serial}:${u.sha256.slice(0, 12)}:a${seq}` });
+  return { applied: rows.length, ignoredAsStale: records.length - rows.length, flagged, unflagged: unflagged.length };
+}
+
+// ---------- objections ----------
+// Which questions did the final key change relative to the provisional key?
+async function changedQuestions(tx: Tx, finalKey: any): Promise<Set<number>> {
+  const prov = (await tx.execute(sql`select items from scoring.keys where shift = ${finalKey.shift} and stage = 'PROVISIONAL' and version < ${finalKey.version} order by version desc limit 1`)).rows[0] as any;
+  if (!prov) return new Set();
+  const before = new Map((prov.items as KeyItem[]).map((k) => [k.q, k]));
+  const out = new Set<number>();
+  for (const k of finalKey.items as KeyItem[]) {
+    const b = before.get(k.q);
+    if (!b || !!b.dropped !== !!k.dropped || [...b.accept].sort().join() !== [...k.accept].sort().join()) out.add(k.q);
+  }
+  return out;
+}
+
+// Decide every open objection for a shift against its first FINAL key. Each is
+// decided once (FILED -> UPHELD | REJECTED) and announced with an event;
+// registration refunds upheld ones exactly once.
+export async function decideObjections(tx: Tx, shift: number) {
+  const fin = (await tx.execute(sql`select * from scoring.keys where shift = ${shift} and stage = 'FINAL' order by version limit 1`)).rows[0] as any;
+  if (!fin) return 0;
+  const changed = await changedQuestions(tx, fin);
+  const open = (await tx.execute(sql`update scoring.objections set status = case when question = any(${intArray([...changed])}) then 'UPHELD' else 'REJECTED' end,
+    decided_key_id = ${fin.id} where shift = ${shift} and status = 'FILED' returning *`)).rows as any[];
+  for (const o of open)
+    await emit(tx, SCHEMA, "objection.decided", { applicantId: o.applicant_id, orderId: o.order_id, shift, question: o.question, upheld: o.status === "UPHELD", keyVersion: fin.version });
+  return open.length;
+}
+
 // ---------- answer keys + re-scoring ----------
 export async function publishKey(shift: number, stage: "PROVISIONAL" | "FINAL", items: KeyItem[], reason: string) {
   const qs = new Set(items.map((i) => i.q));
@@ -138,6 +193,7 @@ export async function publishKey(shift: number, stage: "PROVISIONAL" | "FINAL", 
     const v = (await tx.execute(sql`select coalesce(max(version), 0) + 1 as v from scoring.keys where shift = ${shift}`)).rows[0] as any;
     const k = (await tx.execute(sql`insert into scoring.keys (shift, version, stage, items, reason) values (${shift}, ${v.v}, ${stage}, ${JSON.stringify(items)}::jsonb, ${reason}) returning id, version`)).rows[0] as any;
     await emit(tx, SCHEMA, "answer_key.published", { shift, keyId: k.id, version: k.version, stage });
+    if (stage === "FINAL") await decideObjections(tx, shift);
     return k;
   });
   await enqueue("scoring", "rescore-plan", { keyId: key.id }, { jobId: `rescore-plan:${key.id}` });
@@ -159,8 +215,11 @@ export async function planRescore(keyId: number) {
 // Invariant 6: publish only when every sheet is scored against the FINAL key.
 export async function readiness() {
   const blockers: string[] = [];
-  const pending = (await db.execute(sql`select status, count(*)::int n from scoring.sheets where status <> 'READ' group by status`)).rows as any[];
+  // FLAGGED sheets (candidate marked absent) are withheld for inquiry and do
+  // not block everyone else's result (decision D19).
+  const pending = (await db.execute(sql`select status, count(*)::int n from scoring.sheets where status not in ('READ','FLAGGED') group by status`)).rows as any[];
   for (const p of pending) blockers.push(`${p.n} sheet(s) ${p.status}`);
+  const withheld = ((await db.execute(sql`select count(*)::int n from scoring.sheets where status = 'FLAGGED'`)).rows[0] as any).n as number;
   const shifts = ((await db.execute(sql`select distinct shift from scoring.sheets where shift is not null order by shift`)).rows as any[]).map((r) => r.shift as number);
   if (!shifts.length) blockers.push("no sheets");
   const keyIds: Record<string, number> = {};
@@ -175,7 +234,7 @@ export async function readiness() {
   }
   const noDob = (await db.execute(sql`select count(*)::int n from scoring.sheets s left join scoring.candidates c on c.id = s.candidate_id where s.status = 'READ' and c.id is null`)).rows[0] as any;
   if (noDob.n) blockers.push(`${noDob.n} sheet(s) for unknown candidates`);
-  return { ready: blockers.length === 0, blockers, keyIds };
+  return { ready: blockers.length === 0, blockers, keyIds, withheld };
 }
 
 export type NormParams = { faultSkipShifts?: number[] };
