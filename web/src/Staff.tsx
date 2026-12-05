@@ -98,7 +98,7 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
             <p className="lede">Live from the services themselves, every two seconds. Run the exam left to right, or break things on purpose and watch it hold.</p>
           </div>
           <Rings size={280} rings={[
-            { label: "Seated", value: a.candidates ? seated / a.candidates : 0, color: "#ffb627" },
+            { label: "Seated", value: a.candidates ? seated / a.candidates : 0, color: "#ffd23f" },
             { label: "Admit cards", value: seated ? cardsReady / seated : 0, color: "#ff7a59" },
             { label: "Sheets read", value: seated ? Math.min(1, sheets("READ") / seated) : 0, color: "#6fe3b0" },
             { label: "Told", value: nt.notifications?.total ? nt.notifications.reached / nt.notifications.total : 0, color: "#8ec5ff" },

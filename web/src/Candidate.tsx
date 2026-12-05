@@ -109,7 +109,7 @@ function AdmitCard({ s, d, name }: { s: NonNullable<Session>; d: Data; name?: st
   const card = d.card?.status;
   const [qr, setQr] = useState("");
   useEffect(() => {
-    if (d.card?.verifyToken) QRCode.toDataURL(`${location.origin}/verify/${d.card.verifyToken}`, { margin: 1, width: 280, color: { dark: "#1d2420", light: "#ffffff" } }).then(setQr);
+    if (d.card?.verifyToken) QRCode.toDataURL(`${location.origin}/verify/${d.card.verifyToken}`, { margin: 1, width: 280, color: { dark: "#231f2b", light: "#ffffff" } }).then(setQr);
   }, [d.card?.verifyToken]);
   const initials = (name ?? "").split(" ").map((w) => w[0]).join("").slice(0, 2);
   if (card !== "READY")
