@@ -185,3 +185,15 @@ table.t td { border-bottom: 1px solid var(--ink-soft); padding: var(--s2); verti
 .stage .head .bubble.prog { border-color: var(--graphite); color: var(--graphite); background: conic-gradient(var(--graphite) 0 var(--p), var(--paper) var(--p) 100%); }
 .stage .head .bubble.prog span { background: var(--paper); border-radius: 50%; width: 60%; height: 60%; display: grid; place-items: center; font-size: 11px; }
 .foot { margin-top: var(--s8); padding-top: var(--s4); border-top: 1.5px solid var(--ink); font-size: 13px; color: var(--graphite-2); display: flex; flex-wrap: wrap; gap: var(--s4); justify-content: space-between; }
+
+/* ---------- small-screen refinements ---------- */
+.switch .btn { align-self: flex-start; }
+@media (max-width: 760px) {
+  .stub { grid-template-columns: 1fr; padding-left: var(--s5); }
+  .stub::before { display: none; }
+  .photo { width: 72px; height: 88px; font-size: 26px; }
+  dl.facts { grid-template-columns: 1fr; gap: 0; }
+  dl.facts dt { padding-top: var(--s2); }
+  .score { gap: var(--s5); }
+  .now { align-items: flex-start; }
+}
