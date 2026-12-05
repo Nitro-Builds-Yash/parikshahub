@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { call, inr, when, type Session } from "./api";
 import { Bubble } from "./omr";
+import { CountUp, SplitWords } from "./fx";
 
 const count = (rows: any[] | undefined, k: string) => rows?.find((r) => r.status === k)?.n ?? 0;
 const n = (x: number | undefined) => (x ?? 0).toLocaleString("en-IN");
@@ -91,7 +92,7 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
     <>
       <section className="band"><div className="band-in">
         <div className="eyebrow-free">Exam clock {when(st.clock)}</div>
-        <h1>Exam control room</h1>
+        <h1><SplitWords text="Exam control room" /></h1>
         <p className="lede">Live from the services themselves, every two seconds. Run the exam left to right, or break things on purpose and watch it hold.</p>
         <div className="stats">
           {[
@@ -101,7 +102,7 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
             ["Sheets scored", sheets("READ"), seated ? sheets("READ") / seated : 0],
             ["Told by SMS/WhatsApp", nt.notifications?.reached ?? 0, nt.notifications?.total ? nt.notifications.reached / nt.notifications.total : 0],
           ].map(([l, v, w]) => (
-            <div className="stat" key={l as string}><b>{Number(v).toLocaleString("en-IN")}</b><span>{l}</span><i style={{ ["--w" as any]: `${Math.round(100 * Math.min(1, Number(w)))}%` }} /></div>
+            <div className="stat" key={l as string}><b><CountUp value={Number(v)} /></b><span>{l}</span><i style={{ ["--w" as any]: `${Math.round(100 * Math.min(1, Number(w)))}%` }} /></div>
           ))}
         </div>
         <div className="tabs" role="tablist">

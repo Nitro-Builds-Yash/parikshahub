@@ -9,6 +9,7 @@ import { Candidate } from "./Candidate";
 import { Staff } from "./Staff";
 import { Verify } from "./Verify";
 import { RollGrid } from "./omr";
+import { BubbleCursor, Preloader, SplitWords, Marquee, useInView } from "./fx";
 
 function Login({ onIn }: { onIn: (s: Session) => void }) {
   const [mode, setMode] = useState<"candidate" | "staff">("candidate");
@@ -34,7 +35,7 @@ function Login({ onIn }: { onIn: (s: Session) => void }) {
         <div className="band-in hero">
           <div>
             <div className="eyebrow-free">Saptagiri State Recruitment Board, 2026 examination</div>
-            <h1>From application to result.<span className="soft">One sheet at a time.</span></h1>
+            <h1><SplitWords text="From application to result." /><SplitWords className="soft" text="One sheet at a time." delay={0.35} /></h1>
             <p className="lede">About 9 lakh candidates, 450 centres, one written exam. Check your fee, seat, admit card and result here. Every candidate sees the result at the same minute.</p>
             <form className="signin" onSubmit={go} style={{ marginTop: 32, maxWidth: 460 }}>
               <h2>Sign in</h2>
@@ -63,16 +64,32 @@ function Login({ onIn }: { onIn: (s: Session) => void }) {
           </div>
         </div>
       </section>
-      <section className="under">
-        {[
-          ["Charged once", "Pay the fee, press the button again, lose your network mid-payment: you are charged ₹500 once. Extra charges are found and refunded automatically."],
-          ["Your seat stays put", "Seats follow your three district choices. If a centre closes, only its candidates move, and each gets one new admit card and one message."],
-          ["Same minute, everyone", "Results go live for all candidates at the announced minute. If one is ever corrected, you see every version and why it changed."],
-        ].map(([t, d], i) => (
-          <div className="promise" key={t}><h3><span className="bubble filled" style={{ ["--d" as any]: "30px", fontSize: 14 }}>{i + 1}</span>{t}</h3><p>{d}</p></div>
-        ))}
+      <Marquee items={["9,00,000 candidates", "450 centres", "30 districts", "150 questions", "3 shifts", "3,200 posts", "1 minute for everyone"]} />
+      <section className="how">
+        <div className="how-in">
+          <h2>Six steps, and the promises at each one</h2>
+          {[
+            ["Apply and pay", "₹500, charged once.", "Press Pay twice, lose your network mid-payment, or let the bank answer late: the fee is taken once. Any extra charge the bank makes is found and refunded automatically."],
+            ["Get a seat", "In a district you chose.", "Seats follow your three district choices. If you need a ground floor or a scribe, you are placed first. Run the allocation again and every seat comes out the same."],
+            ["Download your admit card", "One valid card, always.", "If your photo changes or your centre closes, you get a new card at once and the old one shows as not valid when scanned at the gate."],
+            ["Write the exam", "Every sheet counted once.", "Hubs upload scans over poor networks. Uploads resume where they broke, duplicates are ignored, and sheets the machine cannot read go to a person."],
+            ["See your result", "Same minute, for everyone.", "Nobody sees a result early. You see marks, rank, your answer sheet as scored, and exactly which questions the final key changed."],
+            ["Be told", "By SMS, or WhatsApp if SMS fails.", "One message per channel, never twice. If a result is ever corrected, you and the departments are told, with every version kept."],
+          ].map(([t, k, d], i) => <HowStep key={t} i={i} t={t} k={k} d={d} />)}
+        </div>
       </section>
     </>
+  );
+}
+
+function HowStep({ i, t, k, d }: { i: number; t: string; k: string; d: string }) {
+  const [ref, seen] = useInView<HTMLDivElement>(0.45);
+  return (
+    <div ref={ref} className={`step-big reveal ${seen ? "in" : ""}`}>
+      <div className="no">{String(i + 1).padStart(2, "0")}</div>
+      <h3><span className="bubble" aria-hidden />{t}</h3>
+      <p><b style={{ color: "var(--graphite)" }}>{k}</b> {d}</p>
+    </div>
   );
 }
 
@@ -82,6 +99,8 @@ function App() {
   const out = () => { sessionStorage.removeItem("ph"); setS(null); };
   return (
     <>
+      <Preloader />
+      <BubbleCursor />
       <header className="topbar">
         <span className="seal" aria-hidden>S</span>
         <div className="board"><b>Saptagiri State Recruitment Board</b><span>ParikshaHub examination portal</span></div>

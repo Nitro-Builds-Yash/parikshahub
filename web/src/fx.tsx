@@ -1,0 +1,129 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+const reduced = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ---- custom cursor: an OMR bubble that fills over anything you can press ----
+export function BubbleCursor() {
+  const ring = useRef<HTMLDivElement>(null);
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (reduced() || !window.matchMedia("(pointer: fine)").matches) return;
+    setOn(true);
+    document.documentElement.classList.add("has-cursor");
+    let x = innerWidth / 2, y = innerHeight / 2, cx = x, cy = y, raf = 0;
+    const move = (e: PointerEvent) => {
+      x = e.clientX; y = e.clientY;
+      const t = e.target as HTMLElement;
+      ring.current?.classList.toggle("hot", !!t.closest("a, button, input, select, label, [role=tab]"));
+    };
+    const down = () => ring.current?.classList.add("press");
+    const up = () => ring.current?.classList.remove("press");
+    const loop = () => {
+      cx += (x - cx) * 0.22; cy += (y - cy) * 0.22;
+      if (ring.current) ring.current.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
+      raf = requestAnimationFrame(loop);
+    };
+    addEventListener("pointermove", move); addEventListener("pointerdown", down); addEventListener("pointerup", up);
+    raf = requestAnimationFrame(loop);
+    return () => { cancelAnimationFrame(raf); removeEventListener("pointermove", move); removeEventListener("pointerdown", down); removeEventListener("pointerup", up); document.documentElement.classList.remove("has-cursor"); };
+  }, []);
+  return on ? <div className="cursor" ref={ring} aria-hidden><span /></div> : null;
+}
+
+// ---- intro: a scanner reads a sheet, counter to 100, then the curtain lifts (once per visit) ----
+export function Preloader() {
+  const [stage, setStage] = useState<"run" | "lift" | "gone">(() => (reduced() || sessionStorage.getItem("ph-intro") ? "gone" : "run"));
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (stage !== "run") return;
+    const t0 = performance.now();
+    let raf = 0;
+    const tick = (t: number) => {
+      const p = Math.min(1, (t - t0) / 1500);
+      setN(Math.round(100 * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) raf = requestAnimationFrame(tick);
+      else { sessionStorage.setItem("ph-intro", "1"); setStage("lift"); setTimeout(() => setStage("gone"), 900); }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [stage]);
+  if (stage === "gone") return null;
+  return (
+    <div className={`intro ${stage}`} aria-hidden>
+      <div className="intro-sheet">
+        {[...Array(5)].map((_, r) => (
+          <div className="intro-row" key={r}>{["A", "B", "C", "D"].map((o, i) => <span key={o} className={`bubble ${(r * 3 + 1) % 4 === i && n > (r + 1) * 17 ? "filled" : ""}`}>{o}</span>)}</div>
+        ))}
+        <i className="scanline" />
+      </div>
+      <div className="intro-count">{String(n).padStart(3, "0")}</div>
+      <div className="intro-cap">Reading the sheet</div>
+    </div>
+  );
+}
+
+// ---- words rise out of masks, staggered ----
+export function SplitWords({ text, className, delay = 0 }: { text: string; className?: string; delay?: number }) {
+  const intro = !sessionStorage.getItem("ph-intro-done");
+  useEffect(() => { const t = setTimeout(() => sessionStorage.setItem("ph-intro-done", "1"), 3000); return () => clearTimeout(t); }, []);
+  const base = delay + (intro ? 1.6 : 0.1);
+  return (
+    <span className={className} aria-label={text}>
+      {text.split(" ").map((w, i, all) => (
+        <span key={i} aria-hidden>
+          <span className="mask"><span className="rise" style={{ animationDelay: `${base + i * 0.07}s` }}>{w}</span></span>
+          {i < all.length - 1 ? " " : ""}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+// ---- appears when scrolled into view ----
+export function useInView<T extends HTMLElement>(threshold = 0.35) {
+  const ref = useRef<T>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (!ref.current) return;
+    if (reduced()) { setSeen(true); return; }
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setSeen(true); io.disconnect(); } }, { threshold });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, [threshold]);
+  return [ref, seen] as const;
+}
+export function Reveal({ children, className = "", as = "div" }: { children: ReactNode; className?: string; as?: "div" | "section" }) {
+  const [ref, seen] = useInView<HTMLDivElement>(0.2);
+  const Tag = as as any;
+  return <Tag ref={ref} className={`reveal ${seen ? "in" : ""} ${className}`}>{children}</Tag>;
+}
+
+// ---- numbers count to their value ----
+export function CountUp({ value, format = (v: number) => v.toLocaleString("en-IN"), duration = 900 }: { value: number; format?: (v: number) => string; duration?: number }) {
+  const [v, setV] = useState(reduced() ? value : 0);
+  const from = useRef(0);
+  useEffect(() => {
+    if (reduced()) { setV(value); return; }
+    const start = from.current, t0 = performance.now();
+    let raf = 0;
+    const tick = (t: number) => {
+      const p = Math.min(1, (t - t0) / duration);
+      const cur = start + (value - start) * (1 - Math.pow(1 - p, 3));
+      setV(cur);
+      if (p < 1) raf = requestAnimationFrame(tick); else from.current = value;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value, duration]);
+  return <>{format(v)}</>;
+}
+
+// ---- giant marquee ----
+export function Marquee({ items }: { items: string[] }) {
+  const row = (k: string) => (
+    <div className="mq-row" key={k} aria-hidden={k !== "a"}>
+      {items.map((t, i) => <span key={i} className={i % 2 ? "outline" : ""}>{t}<i className="mq-dot" /></span>)}
+    </div>
+  );
+  return <div className="marquee" role="marquee" aria-label={items.join(", ")}><div className="mq-track">{row("a")}{row("b")}</div></div>;
+}

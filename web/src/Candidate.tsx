@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from "react";
 import { call, inr, when, type Session } from "./api";
 import { Bubble, AnswerSheet, Digits } from "./omr";
 import QRCode from "qrcode";
+import { SplitWords, Reveal } from "./fx";
 
 type Data = { app?: any; card?: any; result?: any; resultStatus?: number; payments?: any[]; messages?: any[]; decisions?: any[] };
 
@@ -49,7 +50,7 @@ export function Candidate({ s }: { s: NonNullable<Session> }) {
       <div className="cand-head">
         <div>
           <div className="eyebrow-free">Candidate</div>
-          <h1>{d.app?.name ?? "…"}</h1>
+          <h1>{d.app?.name ? <SplitWords text={d.app.name} /> : "…"}</h1>
           <p className="lede">{d.app ? `Districts you chose, in order: ${d.app.district_prefs.join(", ")}.` : ""}</p>
         </div>
         <Digits text={id} size="md" label={`Application ${id}`} />
@@ -77,7 +78,7 @@ export function Candidate({ s }: { s: NonNullable<Session> }) {
 
       <AdmitCard s={s} d={d} name={d.app?.name} />
 
-      {published ? <Result r={d.result} /> : (
+      {published ? <Reveal><Result r={d.result} /></Reveal> : (
         <section className="field quiet">
           <div className="cap">Result</div>
           <p>{d.result?.announcedFor ? `Results will be published at ${when(d.result.announcedFor)}, for everyone at the same minute.` : "Results have not been announced yet."}</p>
