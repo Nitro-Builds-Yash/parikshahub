@@ -9,7 +9,7 @@ import { Candidate } from "./Candidate";
 import { Staff } from "./Staff";
 import { Verify } from "./Verify";
 import { RollGrid } from "./omr";
-import { BubbleCursor, Preloader, SplitWords, Marquee, useInView, useTilt } from "./fx";
+import { BubbleCursor, Preloader, SplitWords, Marquee, ScrubText, useInView, useScrollVar, useTilt } from "./fx";
 
 function Login({ onIn }: { onIn: (s: Session) => void }) {
   const [mode, setMode] = useState<"candidate" | "staff">("candidate");
@@ -66,6 +66,9 @@ function Login({ onIn }: { onIn: (s: Session) => void }) {
         </div>
       </section>
       <Marquee items={["9,00,000 candidates", "450 centres", "30 districts", "150 questions", "3 shifts", "3,200 posts", "1 minute for everyone"]} />
+      <section className="scrub-wrap" aria-label="What the board promises">
+        <ScrubText text="Every fee is charged once. Every seat comes out the same on a re-run. Every sheet is counted once. And every candidate sees the result at the same minute." />
+      </section>
       <section className="how">
         <div className="how-in">
           <h2>Six steps, and the promises at each one</h2>
@@ -79,7 +82,30 @@ function Login({ onIn }: { onIn: (s: Session) => void }) {
           ].map(([t, k, d], i) => <HowStep key={t} i={i} t={t} k={k} d={d} />)}
         </div>
       </section>
+      <Unfold />
     </>
+  );
+}
+
+function Unfold() {
+  const ref = useScrollVar<HTMLElement>("pin");
+  return (
+    <section className="unfold" ref={ref} aria-label="How it is proven">
+      <div className="unfold-stick">
+        <div className="unfold-words" aria-hidden><span>Proven,</span><span>not promised.</span></div>
+        <div className="unfold-card">
+          <div>
+            <h2>Broken on purpose, every build.</h2>
+            <p>Each change runs the whole exam end to end and then breaks it: services killed mid-run, bank replies late, SMS vendors losing messages, a hub uploading the same sheet twice. Afterwards ten rules are checked against the data.</p>
+          </div>
+          <ul className="proofs">
+            <li><b>18</b><span>failure scenarios run end to end</span></li>
+            <li><b>10</b><span>rules checked after every scenario</span></li>
+            <li><b>1.3 s</b><span>to seat 9 lakh candidates, identically each time</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
   );
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { call, inr, when, type Session } from "./api";
 import { Bubble } from "./omr";
-import { CountUp, SplitWords } from "./fx";
+import { CountUp, Rings, SplitWords } from "./fx";
 
 const count = (rows: any[] | undefined, k: string) => rows?.find((r) => r.status === k)?.n ?? 0;
 const n = (x: number | undefined) => (x ?? 0).toLocaleString("en-IN");
@@ -92,8 +92,18 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
     <>
       <section className="band"><div className="band-in">
         <div className="eyebrow-free">Exam clock {when(st.clock)}<span className="live">Live</span></div>
-        <h1><SplitWords text="Exam control room" /></h1>
-        <p className="lede">Live from the services themselves, every two seconds. Run the exam left to right, or break things on purpose and watch it hold.</p>
+        <div className="band-rings">
+          <div>
+            <h1><SplitWords text="Exam control room" /></h1>
+            <p className="lede">Live from the services themselves, every two seconds. Run the exam left to right, or break things on purpose and watch it hold.</p>
+          </div>
+          <Rings size={280} rings={[
+            { label: "Seated", value: a.candidates ? seated / a.candidates : 0, color: "#ff5c8a" },
+            { label: "Admit cards", value: seated ? cardsReady / seated : 0, color: "#ffb547" },
+            { label: "Sheets read", value: seated ? Math.min(1, sheets("READ") / seated) : 0, color: "#5ce1c6" },
+            { label: "Told", value: nt.notifications?.total ? nt.notifications.reached / nt.notifications.total : 0, color: "#8fa8ff" },
+          ]} />
+        </div>
         <div className="stats">
           {[
             ["Applicants", r.applicants?.total ?? 0, 1],

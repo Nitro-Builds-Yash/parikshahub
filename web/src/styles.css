@@ -445,3 +445,53 @@ html.has-cursor, html.has-cursor * { cursor: none !important; }
 .verify-scene dl.facts dt { color: var(--ink-bright); } .verify-scene dl.facts dd { color: #fff; }
 .verify-scene .note, .verify-scene p { color: #c8cbe2; }
 .big-score small { display: block; font-size: 20px; letter-spacing: 0; margin: var(--s3) 0 0 6px; color: #a6aac8; font-weight: 700; }
+
+/* ======================================================================
+   Reference pass (Zentry / Terminal / Anime.js / Dropbox techniques)
+   ====================================================================== */
+/* Terminal: words light up as you scroll */
+.scrub-wrap { background: var(--night); padding: var(--s8) var(--s5); }
+.scrub { max-width: 1100px; margin: 0 auto; font-family: var(--display); font-weight: 700; font-size: clamp(32px, 4.6vw, 64px); line-height: 1.08; letter-spacing: -0.025em; color: #fff; }
+.scrub span { opacity: calc(0.14 + 0.86 * clamp(0, (var(--p, 0) * 1.9 - 0.35 - var(--i)) * 6, 1)); transition: opacity .1s linear; }
+
+/* Zentry: tilted card that unfolds to full width as you scroll */
+.unfold { height: 240vh; position: relative; background: var(--paper); }
+.unfold-stick { position: sticky; top: 0; height: 100vh; display: grid; place-items: center; overflow: hidden; }
+.unfold-card { position: absolute; inset: 0; background: var(--night); color: #fff;
+  --q: clamp(0, var(--p, 0) / .7, 1);
+  clip-path: polygon(calc(28% - 28% * var(--q)) calc(18% - 18% * var(--q)), calc(74% + 26% * var(--q)) calc(24% - 24% * var(--q)), calc(70% + 30% * var(--q)) calc(82% + 18% * var(--q)), calc(24% - 24% * var(--q)) calc(76% + 24% * var(--q)));
+  display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: var(--s7); padding: 0 max(var(--s6), calc(50vw - 560px)); }
+.unfold-card::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(800px 400px at 80% 20%, rgba(255, 92, 138, .2), transparent 60%); }
+.unfold-card > * { position: relative; --r: clamp(0, (var(--p, 0) - .3) * 3.5, 1); opacity: var(--r); transform: translateY(calc((1 - var(--r)) * 40px)); }
+.unfold-card h2 { font-size: clamp(40px, 5vw, 76px); font-weight: 800; letter-spacing: -0.04em; line-height: .95; color: #fff; }
+.unfold-card p { color: #c8cbe2; font-size: 19px; max-width: 40ch; }
+.unfold-words { position: absolute; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 8vh 4vw; font-family: var(--display); font-weight: 800; font-size: clamp(56px, 11vw, 180px); letter-spacing: -0.05em; line-height: .85; color: var(--graphite); opacity: calc(1 - var(--p, 0) * 2.5); z-index: 1; }
+.unfold-words span:last-child { align-self: flex-end; color: var(--ink); }
+@media (max-width: 860px) { .unfold-card { grid-template-columns: 1fr; padding: var(--s6) var(--s5); align-content: center; } .unfold-card .rings { justify-self: center; } }
+
+/* Anime.js: concentric rings */
+.rings { display: grid; gap: var(--s4); justify-items: center; max-width: 100%; }
+.rings svg { max-width: 100%; height: auto; }
+.ring-legend { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, auto); gap: 6px var(--s5); font-size: 14px; color: #c8cbe2; }
+.ring-legend li { display: flex; align-items: center; gap: 8px; }
+.ring-legend i { width: 10px; height: 10px; border-radius: 50%; }
+.ring-legend b { color: #fff; margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; }
+.band-rings { display: grid; grid-template-columns: 1fr auto; gap: var(--s6); align-items: center; }
+@media (max-width: 900px) { .band-rings { grid-template-columns: 1fr; } }
+
+/* Dropbox: the layout grid, shown on purpose (as printed OMR guide columns) */
+.how { background-image: linear-gradient(to right, rgba(210, 63, 104, .08) 1px, transparent 1px); background-size: calc(100% / 12) 100%; background-position: center; }
+.proofs { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s5); }
+.proofs li { display: grid; grid-template-columns: 8.5rem 1fr; align-items: baseline; gap: var(--s4); border-top: 1px solid rgba(255,255,255,.14); padding-top: var(--s4); }
+.proofs b { font-family: var(--display); font-weight: 800; font-size: clamp(36px, 4vw, 56px); letter-spacing: -0.04em; color: var(--ink-bright); line-height: 1; white-space: nowrap; }
+.proofs span { color: #c8cbe2; font-size: 17px; }
+.ring-legend li { white-space: nowrap; }
+@media (max-width: 860px) {
+  .unfold-card { gap: var(--s5); }
+  .unfold-card h2 { font-size: 38px; }
+  .unfold-card p { font-size: 16px; }
+  .proofs { gap: var(--s3); }
+  .proofs li { grid-template-columns: 5.5rem 1fr; padding-top: var(--s3); }
+  .proofs b { font-size: 32px; }
+  .proofs span { font-size: 15px; }
+}

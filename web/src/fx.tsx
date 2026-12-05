@@ -152,3 +152,70 @@ export function useTilt<T extends HTMLElement>(max = 10, base = -2.2) {
   }, [max, base]);
   return ref;
 }
+
+// ---- scroll progress of an element through the viewport, written to --p (0..1) ----
+// No React re-render per frame: the value goes straight into a CSS variable.
+export function useScrollVar<T extends HTMLElement>(mode: "through" | "enter" | "pin" = "through") {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (reduced()) { el.style.setProperty("--p", "1"); return; }
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const r = el.getBoundingClientRect();
+      const vh = innerHeight;
+      // through: 0 when the top reaches the bottom of the screen, 1 when the bottom reaches the top.
+      // enter: 0 when the top reaches the bottom, 1 when the top reaches 20% from the top.
+      // pin: 0 when a tall section's top reaches the top of the screen, 1 when its sticky child releases.
+      const p = mode === "through" ? (vh - r.top) / (vh + r.height) : mode === "pin" ? -r.top / Math.max(1, r.height - vh) : (vh - r.top) / (vh * 0.8);
+      el.style.setProperty("--p", String(Math.max(0, Math.min(1, p))));
+    };
+    const on = () => { if (!raf) raf = requestAnimationFrame(update); };
+    update();
+    addEventListener("scroll", on, { passive: true });
+    addEventListener("resize", on);
+    return () => { removeEventListener("scroll", on); removeEventListener("resize", on); cancelAnimationFrame(raf); };
+  }, [mode]);
+  return ref;
+}
+
+// ---- statement whose words light up as you scroll (each word has its own threshold) ----
+export function ScrubText({ text }: { text: string }) {
+  const ref = useScrollVar<HTMLParagraphElement>("through");
+  const words = text.split(" ");
+  return (
+    <p className="scrub" ref={ref} aria-label={text}>
+      {words.map((w, i) => <span key={i} aria-hidden style={{ ["--i" as any]: i / words.length }}>{w} </span>)}
+    </p>
+  );
+}
+
+// ---- concentric progress rings ----
+export function Rings({ rings, size = 360 }: { rings: { label: string; value: number; color: string }[]; size?: number }) {
+  const c = size / 2;
+  const [ref, seen] = useInView<HTMLDivElement>(0.3);
+  return (
+    <div className="rings" ref={ref} style={{ width: size }}>
+      <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} role="img" aria-label={rings.map((r) => `${r.label} ${Math.round(r.value * 100)}%`).join(", ")}>
+        {rings.map((r, i) => {
+          const rad = c - 14 - i * 26;
+          const len = 2 * Math.PI * rad;
+          const v = seen ? Math.max(0, Math.min(1, r.value)) : 0;
+          return (
+            <g key={r.label} transform={`rotate(-90 ${c} ${c})`}>
+              <circle cx={c} cy={c} r={rad} fill="none" stroke="rgba(255,255,255,.08)" strokeWidth="12" />
+              <circle cx={c} cy={c} r={rad} fill="none" stroke="rgba(255,255,255,.18)" strokeWidth="12" strokeDasharray="2 10" />
+              <circle cx={c} cy={c} r={rad} fill="none" stroke={r.color} strokeWidth="12" strokeLinecap="round"
+                strokeDasharray={`${len * v} ${len}`} style={{ transition: `stroke-dasharray 1.4s cubic-bezier(.2,.8,.2,1) ${i * 0.15}s`, filter: `drop-shadow(0 0 6px ${r.color})` }} />
+            </g>
+          );
+        })}
+      </svg>
+      <ul className="ring-legend">
+        {rings.map((r) => <li key={r.label}><i style={{ background: r.color }} />{r.label}<b>{Math.round(r.value * 100)}%</b></li>)}
+      </ul>
+    </div>
+  );
+}
