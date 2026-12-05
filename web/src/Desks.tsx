@@ -2,14 +2,14 @@
 // what that role's API permissions allow, so every demo login lands somewhere useful.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { call, inr, when, type Session } from "./api";
-import { CountUp, SplitWords } from "./fx";
+import { CountUp, Scramble, SplitWords } from "./fx";
 
 const n = (x: number | undefined) => (x ?? 0).toLocaleString("en-IN");
 
 function Band({ kicker, title, lede, stats }: { kicker: string; title: string; lede: string; stats?: [string, number][] }) {
   return (
     <section className="band"><div className="band-in">
-      <div className="eyebrow-free">{kicker}</div>
+      <div className="eyebrow-free"><Scramble text={kicker} /></div>
       <h1><SplitWords text={title} /></h1>
       <p className="lede">{lede}</p>
       {stats && (

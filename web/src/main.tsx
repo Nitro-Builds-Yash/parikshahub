@@ -11,7 +11,7 @@ import { Staff } from "./Staff";
 import { Desk } from "./Desks";
 import { Verify } from "./Verify";
 import { RollGrid } from "./omr";
-import { BubbleCursor, Preloader, SplitWords, Marquee, ScrubText, useInView, useScrollVar, useTilt } from "./fx";
+import { BubbleCursor, BubbleField, Preloader, Scramble, SplitWords, Marquee, ScrubText, useInView, useScrollVar, useTilt } from "./fx";
 
 function Login({ onIn }: { onIn: (s: Session) => void }) {
   const [mode, setMode] = useState<"candidate" | "staff">("candidate");
@@ -31,13 +31,15 @@ function Login({ onIn }: { onIn: (s: Session) => void }) {
     onIn(s);
   };
   const paper = useTilt<HTMLDivElement>(9);
+  const heroRef = useScrollVar<HTMLElement>("leave");
   const shown = mode === "candidate" ? (a || demo?.candidate?.id || "APP0000001") : demo?.candidate?.id ?? "APP0000001";
   return (
     <>
-      <section className="band">
+      <section className="band hero-band" ref={heroRef}>
+        <BubbleField />
         <div className="band-in hero">
           <div>
-            <div className="eyebrow-free">Saptagiri State Recruitment Board, 2026 examination</div>
+            <div className="eyebrow-free"><Scramble text="Saptagiri State Recruitment Board, 2026 examination" /></div>
             <h1><SplitWords text="From application to result." /><SplitWords className="soft" text="One sheet at a time." delay={0.35} /></h1>
             <p className="lede">About 9 lakh candidates, 450 centres, one written exam. Check your fee, seat, admit card and result here. Every candidate sees the result at the same minute.</p>
             <form className="signin" onSubmit={go} style={{ marginTop: 32, maxWidth: 460 }}>

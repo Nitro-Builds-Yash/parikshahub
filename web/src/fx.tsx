@@ -167,7 +167,7 @@ export function useTilt<T extends HTMLElement>(max = 10, base = -2.2) {
 
 // ---- scroll progress of an element through the viewport, written to --p (0..1) ----
 // No React re-render per frame: the value goes straight into a CSS variable.
-export function useScrollVar<T extends HTMLElement>(mode: "through" | "enter" | "pin" = "through") {
+export function useScrollVar<T extends HTMLElement>(mode: "through" | "enter" | "pin" | "leave" = "through") {
   const ref = useRef<T>(null);
   useEffect(() => {
     const el = ref.current;
@@ -181,7 +181,7 @@ export function useScrollVar<T extends HTMLElement>(mode: "through" | "enter" | 
       // through: 0 when the top reaches the bottom of the screen, 1 when the bottom reaches the top.
       // enter: 0 when the top reaches the bottom, 1 when the top reaches 20% from the top.
       // pin: 0 when a tall section's top reaches the top of the screen, 1 when its sticky child releases.
-      const p = mode === "through" ? (vh - r.top) / (vh + r.height) : mode === "pin" ? -r.top / Math.max(1, r.height - vh) : (vh - r.top) / (vh * 0.8);
+      const p = mode === "leave" ? -r.top / Math.max(1, r.height) : mode === "through" ? (vh - r.top) / (vh + r.height) : mode === "pin" ? -r.top / Math.max(1, r.height - vh) : (vh - r.top) / (vh * 0.8);
       el.style.setProperty("--p", String(Math.max(0, Math.min(1, p))));
     };
     const on = () => { if (!raf) raf = requestAnimationFrame(update); };
@@ -217,8 +217,8 @@ export function Rings({ rings, size = 360 }: { rings: { label: string; value: nu
           const v = seen ? Math.max(0, Math.min(1, r.value)) : 0;
           return (
             <g key={r.label} transform={`rotate(-90 ${c} ${c})`}>
-              <circle cx={c} cy={c} r={rad} fill="none" stroke="rgba(255,255,255,.08)" strokeWidth="12" />
-              <circle cx={c} cy={c} r={rad} fill="none" stroke="rgba(255,255,255,.18)" strokeWidth="12" strokeDasharray="2 10" />
+              <circle cx={c} cy={c} r={rad} fill="none" stroke="rgba(255, 255, 255,.08)" strokeWidth="12" />
+              <circle cx={c} cy={c} r={rad} fill="none" stroke="rgba(255, 255, 255,.18)" strokeWidth="12" strokeDasharray="2 10" />
               <circle cx={c} cy={c} r={rad} fill="none" stroke={r.color} strokeWidth="12" strokeLinecap="round"
                 strokeDasharray={`${len * v} ${len}`} style={{ transition: `stroke-dasharray 1.4s cubic-bezier(.2,.8,.2,1) ${i * 0.15}s`, filter: `drop-shadow(0 0 6px ${r.color})` }} />
             </g>
@@ -230,4 +230,37 @@ export function Rings({ rings, size = 360 }: { rings: { label: string; value: nu
       </ul>
     </div>
   );
+}
+
+
+// ---- a field of answer bubbles that fill in ripples from a point (stagger grid) ----
+export function BubbleField({ cols = 26, rows = 14, ox = 0.78, oy = 0.45 }: { cols?: number; rows?: number; ox?: number; oy?: number }) {
+  const cells = [];
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++) {
+      const d = Math.hypot(c / cols - ox, (r / rows - oy) * (rows / cols));
+      cells.push(<i key={`${r}-${c}`} style={{ ["--d" as any]: d.toFixed(3) }} />);
+    }
+  return <div className="bubble-field" aria-hidden style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>{cells}</div>;
+}
+
+// ---- text that resolves out of random characters when it comes into view ----
+const GLYPHS = "ABCD0123456789";
+export function Scramble({ text, className }: { text: string; className?: string }) {
+  const [ref, seen] = useInView<HTMLSpanElement>(0.6);
+  const [out, setOut] = useState(text);
+  const done = useRef(false);
+  useEffect(() => {
+    if (!seen || done.current || reduced()) return;
+    done.current = true;
+    const t0 = performance.now(), dur = 900;
+    const id = setInterval(() => {
+      const k = Math.min(1, (performance.now() - t0) / dur);
+      const fixed = Math.floor(k * text.length);
+      setOut(text.split("").map((ch, i) => (ch === " " || i < fixed ? ch : GLYPHS[Math.floor(Math.random() * GLYPHS.length)])).join(""));
+      if (k >= 1) { clearInterval(id); setOut(text); }
+    }, 40);
+    return () => { clearInterval(id); setOut(text); };
+  }, [seen, text]);
+  return <span ref={ref} className={className} aria-label={text}><span aria-hidden>{out}</span></span>;
 }
