@@ -1,3 +1,4 @@
+import { enableChaos } from "../../shared/chaos.js";
 import { sql } from "drizzle-orm";
 import { db, runMigrations } from "../../shared/db.js";
 import { worker, queue, enqueue } from "../../shared/queue.js";
@@ -9,6 +10,7 @@ import { log } from "../../shared/logger.js";
 import { SCHEMA } from "./schema.js";
 import { reconcileOrder, applyGatewayResult } from "./payments.js";
 
+enableChaos();
 await runMigrations(SCHEMA);
 await startClock();
 startRelay(SCHEMA);

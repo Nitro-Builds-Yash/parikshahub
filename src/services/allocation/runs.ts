@@ -81,13 +81,13 @@ async function activate(runId: number, inputHash: string, outputHash: string, al
   if (kind === "FULL") await enqueue("admit-cards", "plan", { allocRunId: runId }, { jobId: `plan:${runId}`, priority: PRIORITY.NORMAL });
 }
 
-// Plan a bulk card run: one BULK-priority job per 200 candidates. Job ids are
+// Plan a bulk card run: one BULK-priority job per 50 candidates (small batches keep urgent jobs waiting at most a few seconds). Job ids are
 // deterministic, so planning twice does not double the work.
 export async function planCardRun(allocRunId: number) {
   const ids = ((await db.execute(sql`select candidate_id from allocation.assignments where run_id = ${allocRunId} order by candidate_id`)).rows as any[]).map((r) => r.candidate_id as string);
   await db.execute(sql`insert into allocation.card_runs (alloc_run_id, total) values (${allocRunId}, ${ids.length}) on conflict do nothing`);
   const jobs = [];
-  for (let i = 0, b = 0; i < ids.length; i += 200, b++) jobs.push({ name: "batch", data: { candidateIds: ids.slice(i, i + 200) }, opts: { jobId: `cards_${allocRunId}_${b}`, priority: PRIORITY.BULK } });
+  for (let i = 0, b = 0; i < ids.length; i += 50, b++) jobs.push({ name: "batch", data: { candidateIds: ids.slice(i, i + 50) }, opts: { jobId: `cards_${allocRunId}_${b}`, priority: PRIORITY.BULK } });
   const { queue } = await import("../../shared/queue.js");
   for (let i = 0; i < jobs.length; i += 1000) await queue("admit-cards").addBulk(jobs.slice(i, i + 1000));
   return { batches: jobs.length, candidates: ids.length };

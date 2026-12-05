@@ -1,0 +1,120 @@
+import pg from "pg";
+import { Redis } from "ioredis";
+import { Queue } from "bullmq";
+import { config } from "../src/shared/config.js";
+
+// Scenario tooling. Talks to services ONLY through their public HTTP APIs and
+// the simulators' control endpoints. The one exception is invariants.ts and
+// reset(), which read/clean databases directly, as an auditor would.
+export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 4 });
+export const redis = new Redis(config.redisUrl, { maxRetriesPerRequest: null });
+export const q = async (text: string, params: unknown[] = []) => (await pool.query(text, params)).rows;
+export const one = async (text: string, params: unknown[] = []) => (await q(text, params))[0];
+
+export const U = config.urls;
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export async function api(method: string, url: string, body?: unknown, token?: string) {
+  const res = await fetch(url, {
+    method,
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(300_000),
+  });
+  const text = await res.text();
+  let json: any = null;
+  try { json = text ? JSON.parse(text) : null; } catch { json = text; }
+  return { status: res.status, body: json };
+}
+
+const tokens: Record<string, string> = {};
+export async function staff(role: "controller" | "expert" | "hub" | "finance" | "department") {
+  if (!tokens[role]) tokens[role] = (await api("POST", `${U.registration}/auth/staff`, { username: role, password: `${role}-demo` })).body.token;
+  return tokens[role];
+}
+export async function candidateToken(id: string) {
+  const a = await one(`select dob::text from registration.applicants where id = $1`, [id]);
+  return (await api("POST", `${U.registration}/auth/candidate`, { applicantId: id, dob: a.dob })).body.token as string;
+}
+
+export async function waitFor<T>(label: string, fn: () => Promise<T | false | null | undefined>, timeoutMs = 120_000, everyMs = 500): Promise<T> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const v = await fn();
+    if (v) return v;
+    await sleep(everyMs);
+  }
+  throw new Error(`timed out waiting for: ${label}`);
+}
+
+export const kill = (service: string) => redis.set(`chaos:kill:${service}`, "1");
+export const setClock = (iso: string | null) => api("POST", `${U.simulators}/control/clock`, { now: iso });
+
+const QUEUES = ["registration-reconcile", "registration-refunds", "allocation", "admit-cards", "scoring", "dead-letter"];
+
+// Clean slate for a scenario: empty every service schema, queues and streams.
+export async function reset() {
+  for (const name of QUEUES) {
+    const qq = new Queue(name, { connection: redis });
+    await waitFor(`queue ${name} idle`, async () => (await qq.getActiveCount()) === 0, 120_000);
+    await qq.drain(true);
+    await qq.clean(0, 1_000_000, "completed");
+    await qq.clean(0, 1_000_000, "failed");
+    await qq.close();
+  }
+  for (const k of await redis.keys("ev:*")) await redis.xtrim(k, "MAXLEN", 0);
+  for (const pat of ["res:*", "alloc:*", "chaos:*"]) for (const k of await redis.keys(pat)) await redis.del(k);
+  await setClock(null);
+  const tables = await q(`select table_schema, table_name from information_schema.tables
+    where table_schema in ('registration','allocation','scoring','results') and table_type = 'BASE TABLE'`);
+  await q(`truncate ${tables.map((t) => `${t.table_schema}.${t.table_name}`).join(", ")} restart identity cascade`);
+  await q(`alter sequence registration.applicant_no_seq restart with 1`);
+  await api("POST", `${U.simulators}/gateway/control/reset`);
+}
+
+// Baseline world: n fee-waived applicants, centres, an active allocation.
+export async function baseline(n: number, seed: number, opts: { cards?: boolean } = {}) {
+  const ct = await staff("controller");
+  await api("POST", `${U.registration}/admin/seed`, { count: n, seed }, ct);
+  await waitFor("candidates propagated", async () => {
+    const a = await one(`select (select count(*) from allocation.candidates)::int a, (select count(*) from scoring.candidates)::int s`);
+    return a.a === n && a.s === n;
+  });
+  // ~1.75 seats per candidate across 30 districts x 2 centres x 3 shifts
+  const per = Math.max(10, Math.ceil((n * 1.75) / (30 * 2 * 3)));
+  await api("POST", `${U.allocation}/admin/centres/seed`, { seed, districts: 30, centresPerDistrict: 2, minSeats: Math.ceil(per * 0.6), maxSeats: Math.ceil(per * 1.4) }, ct);
+  const run = (await api("POST", `${U.allocation}/admin/allocation/runs`, { mode: "ACTIVATE" }, ct)).body.runId;
+  await waitFor("allocation active", async () => (await api("GET", `${U.allocation}/admin/allocation/runs/${run}`, undefined, ct)).body.status === "ACTIVE");
+  if (opts.cards) await waitForCards(n);
+  return { runId: run };
+}
+
+export async function waitForCards(n: number, timeoutMs = 600_000) {
+  return waitFor("all admit cards ready", async () => (await one(`select count(distinct candidate_id)::int n from allocation.admit_cards where status = 'READY'`)).n >= n, timeoutMs, 1000);
+}
+
+export async function uploadAllSheets(seed: number, faults: Record<string, unknown> = {}) {
+  const r = await api("POST", `${U.simulators}/hub/run`, { hubId: "HUB-1", batchId: `B-${seed}`, seed, faults });
+  if (r.status !== 200) throw new Error(`hub run failed: ${JSON.stringify(r.body)}`);
+  return r.body;
+}
+
+export async function publishKeys(stage: "PROVISIONAL" | "FINAL", mutate?: (shift: number, items: any[]) => void) {
+  const et = await staff("expert");
+  const ids: number[] = [];
+  for (const shift of [1, 2, 3]) {
+    const items = (await api("GET", `${U.simulators}/hub/paper/${shift}`)).body;
+    mutate?.(shift, items);
+    const r = await api("POST", `${U.scoring}/admin/keys`, { shift, stage, reason: `${stage.toLowerCase()} key`, items }, et);
+    ids.push(r.body.id);
+  }
+  return ids;
+}
+
+export async function waitScored(keyIds: number[], timeoutMs = 300_000) {
+  return waitFor("all READ sheets scored against keys", async () => {
+    const r = await one(`select count(*)::int n from scoring.sheets s join scoring.keys k on k.shift = s.shift and k.id = any($1::int[])
+      where s.status = 'READ' and not exists (select 1 from scoring.marks m where m.serial = s.serial and m.key_id = k.id)`, [keyIds]);
+    return r.n === 0;
+  }, timeoutMs, 1000);
+}

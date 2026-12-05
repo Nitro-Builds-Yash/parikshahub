@@ -27,7 +27,12 @@ async function renderPdf(c: any, version: number): Promise<Buffer> {
   const done = new Promise<Buffer>((r) => doc.on("end", () => r(Buffer.concat(chunks))));
   doc.fontSize(18).text("Saptagiri State Recruitment Board", { align: "center" });
   doc.fontSize(14).text(`Admit Card  (version ${version})`, { align: "center" }).moveDown();
-  if (photo) doc.image(photo, 400, 120, { width: 100, height: 120 });
+  try {
+    if (photo) doc.image(photo, 400, 120, { width: 100, height: 120 });
+  } catch {
+    // A damaged photo must not stop the card; the gate officer checks ID instead.
+    doc.fontSize(9).text("Photo unavailable - bring photo ID", 400, 160, { width: 110 });
+  }
   doc.image(qr, 400, 260, { width: 120 });
   doc.fontSize(11).text(`Roll / Application no: ${c.id}`, 50, 130);
   doc.text(`Name: ${c.name}`).text(`Date of birth: ${String(c.dob).slice(0, 10)}`);

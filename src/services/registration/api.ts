@@ -97,12 +97,17 @@ app.put("/applicants/:id/photo", auth("candidate"), async (req, res) => {
   const id = String(req.params.id);
   if (!sameCandidate(req, id)) throw new HttpError(403, "forbidden");
   const { imageBase64 } = z.object({ imageBase64: z.string().min(10) }).parse(req.body);
+  const img = Buffer.from(imageBase64, "base64");
+  const isPng = img.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const isJpeg = img[0] === 0xff && img[1] === 0xd8;
+  if (!isPng && !isJpeg) throw new HttpError(400, "photo must be a PNG or JPEG image");
+  if (img.length > 2_000_000) throw new HttpError(400, "photo too large (max 2 MB)");
   const out = await db.transaction(async (tx) => {
     const u = await tx.execute(sql`update registration.applicants set photo_version = photo_version + 1 where id = ${id} returning photo_version, fee_status`);
     if (!u.rows.length) throw new HttpError(404, "not found");
     const v = (u.rows[0] as any).photo_version as number;
     const key = `photos/${id}/v${v}.png`;
-    await putObject(key, Buffer.from(imageBase64, "base64"), "image/png");
+    await putObject(key, img, isPng ? "image/png" : "image/jpeg");
     await tx.execute(sql`update registration.applicants set photo_key = ${key} where id = ${id}`);
     await emit(tx, SCHEMA, "applicant.photo_updated", { applicantId: id, photoKey: key, photoVersion: v });
     return { photoVersion: v };

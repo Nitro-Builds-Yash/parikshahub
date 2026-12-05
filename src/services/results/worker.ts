@@ -1,3 +1,4 @@
+import { enableChaos } from "../../shared/chaos.js";
 import { runMigrations } from "../../shared/db.js";
 import { startRelay } from "../../shared/outbox.js";
 import { subscribe } from "../../shared/consumer.js";
@@ -6,6 +7,7 @@ import { log } from "../../shared/logger.js";
 import { SCHEMA } from "./schema.js";
 import { importSnapshot } from "./importer.js";
 
+enableChaos();
 await runMigrations(SCHEMA);
 await startClock();
 startRelay(SCHEMA);

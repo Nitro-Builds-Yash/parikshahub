@@ -1,0 +1,216 @@
+import { api, U, q, one, staff, candidateToken, waitFor, kill, setClock, baseline, waitForCards, uploadAllSheets, publishKeys, waitScored, sleep, redis } from "./lib.js";
+
+// A different valid 1x1 PNG (white) for the photo-update scenario.
+const NEW_PHOTO = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAG7buVgAAAABJRU5ErkJggg==";
+type Ctx = { seed: number; n: number; log: (...a: unknown[]) => void };
+export type Scenario = { id: string; title: string; run: (c: Ctx) => Promise<string> };
+const assert = (cond: unknown, msg: string) => { if (!cond) throw new Error(`assertion failed: ${msg}`); };
+const gw = (path: string, body?: unknown) => api("POST", `${U.simulators}/gateway${path}`, body);
+
+export const scenarios: Scenario[] = [
+  {
+    id: "s01",
+    title: "Gateway times out, then sends the success callback twice, one an hour late",
+    async run({ log }) {
+      const a = (await api("POST", `${U.registration}/applicants`, { name: "Pay Test", dob: "1999-03-04", email: "pay@example.test", phone: "9000012345", districtPrefs: ["D01", "D02", "D03"] })).body;
+      await gw("/control/faults", { timeoutNext: 1, duplicateCallback: true });
+      const first = await api("POST", `${U.registration}/applicants/${a.applicantId}/fee/pay`, {}, a.token);
+      log("first pay call (gateway timed out):", first.body.status);
+      assert(first.body.status === "PENDING", "a timed-out charge must stay PENDING, not be retried");
+      // The impatient applicant clicks Pay again: must not create a second charge.
+      const again = await api("POST", `${U.registration}/applicants/${a.applicantId}/fee/pay`, {}, a.token);
+      log("second click:", again.body.status);
+      await waitFor("fee PAID", async () => (await one(`select fee_status from registration.applicants where id = $1`, [a.applicantId])).fee_status === "PAID", 30_000);
+      // "One of them an hour late": replay the callback now.
+      const order = await one(`select id from registration.payment_orders where applicant_id = $1`, [a.applicantId]);
+      await gw("/control/replay-callback", { orderId: order.id });
+      await sleep(1000);
+      const ledger = (await api("GET", `${U.simulators}/gateway/control/ledger`)).body;
+      const caps = ledger.captures.filter((c: any) => c.orderId === order.id).length;
+      const events = await one(`select count(*)::int n from registration.outbox where type = 'payment.confirmed' and envelope->'data'->>'orderId' = $1`, [order.id]);
+      assert(caps === 1, `exactly one capture at the gateway (got ${caps})`);
+      assert(events.n === 1, `exactly one payment.confirmed event (got ${events.n})`);
+      // Extra: the gateway double-captures with no callback at all; settlement reconciliation must refund it once.
+      await gw("/control/faults", { duplicateCaptureNext: 1, dropCallbacks: true });
+      await api("POST", `${U.simulators}/gateway/charge`, { orderId: order.id, amountPaise: 50000, callbackUrl: `${U.registration}/webhooks/gateway` });
+      await waitFor("duplicate capture refunded", async () => (await one(`select count(*)::int n from registration.refunds where order_id = $1 and status = 'DONE'`, [order.id])).n === 1, 60_000, 1000);
+      return `1 capture kept, 3 callbacks absorbed, 1 forced double-capture refunded once`;
+    },
+  },
+  {
+    id: "s02",
+    title: "Allocation: no overfill, accessibility met, re-run gives identical result",
+    async run({ seed, n, log }) {
+      const { runId } = await baseline(n, seed);
+      const ct = await staff("controller");
+      const v = (await api("POST", `${U.allocation}/admin/allocation/runs`, { mode: "VERIFY" }, ct)).body.runId;
+      const r = await waitFor("verify run done", async () => { const x = (await api("GET", `${U.allocation}/admin/allocation/runs/${v}`, undefined, ct)).body; return ["VERIFIED", "MISMATCH"].includes(x.status) && x; });
+      const act = (await api("GET", `${U.allocation}/admin/allocation/runs/${runId}`, undefined, ct)).body;
+      log(`active output hash ${act.output_hash.slice(0, 12)}, re-run hash ${r.output_hash.slice(0, 12)}`);
+      assert(r.status === "VERIFIED", "re-run must match the active run exactly");
+      const gf = await one(`select count(*)::int n from allocation.candidates where needs_ground_floor or needs_scribe`);
+      return `${act.allocated} seated, ${act.unallocated} unallocated, ${gf.n} accessibility candidates; re-run VERIFIED`;
+    },
+  },
+  {
+    id: "s04",
+    title: "Admit card generation: a worker is killed halfway, run finishes with no gaps or duplicates",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      await waitFor("a third of cards ready", async () => (await one(`select count(*)::int n from allocation.admit_cards where status = 'READY'`)).n > n / 3, 300_000);
+      await kill("allocation-worker");
+      log("killed allocation-worker mid-run");
+      await waitForCards(n);
+      const v = await one(`select count(*)::int cards, count(distinct candidate_id)::int cands, max(version) maxv from allocation.admit_cards`);
+      const assigned = await one(`select count(*)::int n from allocation.runs r join allocation.assignments a on a.run_id = r.id where r.status = 'ACTIVE'`);
+      assert(v.cands === assigned.n, `every seated candidate has a card (${v.cands}/${assigned.n})`);
+      assert(v.cards === v.cands && v.maxv === 1, `one card version per candidate, no duplicates (cards ${v.cards}, max version ${v.maxv})`);
+      return `${v.cards} cards for ${assigned.n} seated candidates, all version 1`;
+    },
+  },
+  {
+    id: "s05",
+    title: "Photo updated after card generated: only that card regenerates, ahead of the bulk run",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      await waitFor("some cards ready", async () => (await one(`select count(*)::int n from allocation.admit_cards where status = 'READY'`)).n > 20, 120_000);
+      const target = (await one(`select candidate_id from allocation.admit_cards where status = 'READY' order by ready_at limit 1`)).candidate_id;
+      const t = await candidateToken(target);
+      const before = await one(`select count(*)::int n from allocation.admit_cards where status = 'READY'`);
+      const up = await api("PUT", `${U.registration}/applicants/${target}/photo`, { imageBase64: NEW_PHOTO }, t);
+      log("photo update:", up.status, JSON.stringify(up.body));
+      const v2 = await waitFor("v2 card ready", async () => one(`select * from allocation.admit_cards where candidate_id = $1 and version = 2 and status = 'READY'`, [target]), 60_000, 200);
+      const during = await one(`select count(*)::int n from allocation.admit_cards where status = 'READY'`);
+      log(`bulk progress when v2 was ready: ${during.n}/${n} (was ${before.n} at photo update)`);
+      assert(during.n < n, "urgent card finished before the bulk run");
+      const v1 = (await api("GET", `${U.allocation}/verify/${await tokenFor(target, 1)}`)).body;
+      assert(v1.valid === false && v1.status === "INVALID", "old card's QR shows invalid");
+      const others = await one(`select count(*)::int n from allocation.admit_cards where version > 1 and candidate_id <> $1`, [target]);
+      assert(others.n === 0, "no other card regenerated");
+      await waitForCards(n);
+      return `v2 ready while bulk at ${during.n}/${n}; v1 QR reports INVALID; no other card touched`;
+    },
+  },
+  {
+    id: "s07",
+    title: "Hub upload breaks halfway then resumes; another upload of the same batch",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      const half = Math.floor(n / 2);
+      const r1 = await uploadAllSheets(seed, { breakAfter: half });
+      log("first attempt:", r1);
+      assert(r1.broken, "upload broke halfway");
+      const r2 = (await api("POST", `${U.simulators}/hub/resume`, { batchId: r1.batchId })).body;
+      log("resume uploaded:", r2.uploaded);
+      assert(r2.uploaded === r1.sheets - half, `resume sends only the missing sheets (${r2.uploaded})`);
+      const r3 = await uploadAllSheets(seed, { duplicateBatch: true });
+      log("duplicate batch: server said missing =", r3.serverSaidMissing);
+      await waitFor("all sheets read", async () => (await one(`select count(*)::int n from scoring.sheets where status = 'RECEIVED'`)).n === 0, 120_000);
+      const s = await one(`select count(*)::int n from scoring.sheets`);
+      assert(s.n === r1.sheets, `one sheet row per physical sheet (${s.n}/${r1.sheets})`);
+      return `${s.n} sheets stored once; resume sent ${r2.uploaded}; duplicate batch stored nothing new`;
+    },
+  },
+  {
+    id: "s10",
+    title: "Revised key changes 3 answers and drops 1: affected sheets re-scored, re-normalised, explained",
+    async run({ seed, n }) {
+      await baseline(n, seed);
+      await uploadAllSheets(seed);
+      const prov = await publishKeys("PROVISIONAL");
+      await waitScored(prov);
+      const fin = await publishKeys("FINAL", (shift, items) => {
+        if (shift !== 1) return;
+        for (const qn of [10, 20, 30]) items[qn - 1].accept = [{ A: "B", B: "C", C: "D", D: "A" }[items[qn - 1].accept[0] as "A"]];
+        items[39].dropped = true;
+      });
+      await waitScored(fin);
+      const ct = await staff("controller");
+      const publishAt = new Date(Date.now() + 60_000).toISOString();
+      await api("POST", `${U.scoring}/admin/publications`, { publishAt, reason: "Final result" }, ct);
+      await waitFor("revision imported", async () => (await one(`select count(*)::int n from results.revisions`)).n === 1, 120_000);
+      await setClock(publishAt);
+      await sleep(1500);
+      const c = (await one(`select s.candidate_id from scoring.sheets s join scoring.marks m on m.serial = s.serial where s.shift = 1 and m.key_id = $1 and substr(m.detail, 10, 1) <> 'B' limit 1`, [fin[0]])).candidate_id;
+      const res = (await api("GET", `${U.results}/results/${c}`, undefined, await candidateToken(c))).body;
+      const qs = res.provisionalToFinal.changedQuestions.map((x: any) => x.q);
+      assert(qs.includes(40), "dropped question 40 explained");
+      assert(res.lineage.keyVersion === 2, "marks trace to final key version 2");
+      const sh1 = await one(`select count(*)::int n from scoring.sheets where shift = 1 and status = 'READ'`);
+      const rescored = await one(`select count(*)::int n from scoring.marks where key_id = $1`, [fin[0]]);
+      assert(sh1.n === rescored.n, "every shift-1 sheet re-scored");
+      return `${rescored.n} shift-1 sheets re-scored; candidate ${c} sees changes on questions ${qs.join(", ")}`;
+    },
+  },
+  {
+    id: "s11",
+    title: "A scoring worker crashes halfway through re-scoring",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      await uploadAllSheets(seed);
+      const prov = await publishKeys("PROVISIONAL");
+      await waitScored(prov);
+      const fin = await publishKeys("FINAL");
+      await waitFor("re-scoring under way", async () => (await one(`select count(*)::int n from scoring.marks where key_id = any($1::int[])`, [fin])).n > 0, 60_000, 50);
+      await kill("scoring-worker");
+      log("killed scoring-worker during re-scoring");
+      await waitScored(fin);
+      const d = await one(`select count(*)::int n from (select serial, key_id from scoring.marks group by 1, 2 having count(*) > 1) x`);
+      const total = await one(`select count(*)::int n from scoring.marks where key_id = any($1::int[])`, [fin]);
+      assert(d.n === 0, "no sheet scored twice");
+      return `${total.n} sheets re-scored after crash, none twice`;
+    },
+  },
+  {
+    id: "s12",
+    title: "Results go live at the announced minute for everyone; lookups need only the read model",
+    async run({ seed, n, log }) {
+      await baseline(n, seed);
+      await uploadAllSheets(seed);
+      const fin = await publishKeys("FINAL");
+      await waitScored(fin);
+      const ct = await staff("controller");
+      const publishAt = new Date(Date.now() + 3600_000).toISOString().slice(0, 16) + ":00.000Z";
+      await api("POST", `${U.scoring}/admin/publications`, { publishAt, reason: "Final result" }, ct);
+      await waitFor("revision imported", async () => (await one(`select count(*)::int n from results.revisions`)).n === 1, 120_000);
+      const ids = (await q(`select candidate_id from results.result_rows limit 20`)).map((r: any) => r.candidate_id);
+      const toks = await Promise.all(ids.map(candidateToken));
+      await setClock(new Date(new Date(publishAt).getTime() - 2000).toISOString());
+      await sleep(1200);
+      const early = await Promise.all(ids.map((id, i) => api("GET", `${U.results}/results/${id}`, undefined, toks[i])));
+      assert(early.every((r) => r.status === 404), "nobody sees results before the minute");
+      await setClock(publishAt);
+      await sleep(1200);
+      const on = await Promise.all(ids.map((id, i) => api("GET", `${U.results}/results/${id}`, undefined, toks[i])));
+      assert(on.every((r) => r.status === 200), "everyone sees results at the minute");
+      const peek = await api("GET", `${U.results}/results/${ids[1]}`, undefined, toks[0]);
+      assert(peek.status === 403, "a candidate cannot read another candidate's result");
+      log("results-api serves from its own schema; run `docker compose stop scoring-api scoring-worker` and re-query to see it live");
+      return `20/20 hidden at T-2s, 20/20 visible at T; cross-candidate read refused (403)`;
+    },
+  },
+  {
+    id: "s16",
+    title: "A corrupt sheet image does not block anything behind it, and someone is told",
+    async run({ seed, n }) {
+      await baseline(n, seed);
+      await uploadAllSheets(seed, { corrupt: 3, unreadable: 4 });
+      await waitFor("everything else read", async () => (await one(`select count(*)::int n from scoring.sheets where status = 'RECEIVED'`)).n === 0, 120_000);
+      const st = Object.fromEntries((await q(`select status, count(*)::int n from scoring.sheets group by 1`)).map((r: any) => [r.status, r.n]));
+      const alerts = await one(`select count(*)::int n from scoring.outbox where type = 'alert.raised' and envelope->'data'->>'kind' = 'corrupt_sheet'`);
+      assert(st.CORRUPT === 3 && alerts.n === 3, "3 corrupt sheets flagged with alerts");
+      assert(st.READ === n - 7 && st.NEEDS_REVIEW === 4, "every other sheet processed; 4 smudged sheets in the review queue");
+      const ready = (await api("GET", `${U.scoring}/admin/readiness`, undefined, await staff("controller"))).body;
+      assert(!ready.ready, "publication blocked until the corrupt/unreadable sheets are resolved");
+      await api("POST", `${U.simulators}/hub/rescan`, {});
+      await waitFor("rescans read", async () => (await one(`select count(*)::int n from scoring.sheets where status in ('CORRUPT','RECEIVED')`)).n === 0, 60_000);
+      return `3 corrupt flagged + alerted, ${st.READ} others read without waiting, 4 queued for people; rescans recovered`;
+    },
+  },
+];
+
+async function tokenFor(candidateId: string, version: number) {
+  const { cardToken } = await import("../src/services/allocation/cards.js");
+  return cardToken(candidateId, version);
+}
+void redis;

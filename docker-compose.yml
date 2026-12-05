@@ -23,7 +23,8 @@ x-node: &node
     SCORING_URL: http://scoring-api:3000
     RESULTS_URL: http://results-api:3000
     SIMULATORS_URL: http://simulators:4000
-    PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+    PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3002}
+    CHAOS_ENABLED: "1"
   depends_on: &deps
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -77,6 +78,57 @@ services:
     command: ["npx", "tsx", "src/services/registration/worker.ts"]
     environment: { <<: *env, SERVICE_NAME: registration-worker }
     depends_on: { <<: *deps, registration-api: { condition: service_healthy } }
+
+  allocation-api:
+    <<: [*node, *health]
+    command: ["npx", "tsx", "src/services/allocation/api.ts"]
+    environment: { <<: *env, SERVICE_NAME: allocation-api, PORT: "3000" }
+    ports: ["3002:3000"]
+
+  allocation-worker:
+    <<: *node
+    command: ["npx", "tsx", "src/services/allocation/worker.ts"]
+    environment: { <<: *env, SERVICE_NAME: allocation-worker }
+    depends_on: { <<: *deps, allocation-api: { condition: service_healthy } }
+
+  scoring-api:
+    <<: [*node, *health]
+    command: ["npx", "tsx", "src/services/scoring/api.ts"]
+    environment: { <<: *env, SERVICE_NAME: scoring-api, PORT: "3000" }
+    ports: ["3003:3000"]
+
+  scoring-worker:
+    <<: *node
+    command: ["npx", "tsx", "src/services/scoring/worker.ts"]
+    environment: { <<: *env, SERVICE_NAME: scoring-worker }
+    depends_on: { <<: *deps, scoring-api: { condition: service_healthy } }
+
+  results-api:
+    <<: [*node, *health]
+    command: ["npx", "tsx", "src/services/results/api.ts"]
+    environment: { <<: *env, SERVICE_NAME: results-api, PORT: "3000" }
+    ports: ["3004:3000"]
+
+  results-worker:
+    <<: *node
+    command: ["npx", "tsx", "src/services/results/worker.ts"]
+    environment: { <<: *env, SERVICE_NAME: results-worker }
+    depends_on: { <<: *deps, results-api: { condition: service_healthy } }
+
+  # Test / scenario / load runner. Not started by `up`; use `docker compose run --rm tests ...`
+  tests:
+    <<: *node
+    profiles: ["tools"]
+    restart: "no"
+    command: ["npm", "test"]
+    environment:
+      <<: *env
+      SERVICE_NAME: tests
+      REGISTRATION_URL: http://registration-api:3000
+      ALLOCATION_URL: http://allocation-api:3000
+      SCORING_URL: http://scoring-api:3000
+      RESULTS_URL: http://results-api:3000
+      SIMULATORS_URL: http://simulators:4000
 
 volumes:
   pgdata:
