@@ -28,5 +28,17 @@ for (const c of [10, 50, 100, 200, 400]) {
   const r = await autocannon({ url: U.results, connections: c, duration, requests });
   console.log(`${String(c).padStart(11)} ${String(Math.round(r.requests.average)).padStart(6)} ${String(r.latency.p50).padStart(7)} ${String(r.latency.p99).padStart(6)} ${String(r.errors).padStart(7)} ${String(r.non2xx).padStart(7)}`);
 }
+
+// Cold start, as in the first minutes of result day: every candidate looks up
+// once with empty caches, so each request goes to Postgres for its row and its
+// selection (the merit-order index keeps that to a few index entries).
+for (const k of await redis.keys("res:*")) await redis.del(k);
+for (const k of await redis.keys("sel:*")) await redis.del(k);
+const all = (await q(`select candidate_id from results.result_rows where revision = (select max(revision) from results.revisions)`)).map((r: any) => r.candidate_id as string);
+const allToks = await Promise.all(all.map(candidateToken));
+let next = 0; // shared by every connection, so each candidate is asked for once
+const cold = await autocannon({ url: U.results, connections: 100, amount: all.length,
+  requests: [{ method: "GET" as const, setupRequest: (req: any) => { const i = next++ % all.length; return { ...req, path: `/results/${all[i]}`, headers: { authorization: `Bearer ${allToks[i]}` } }; } }] });
+console.log(`cold pass: ${all.length} distinct candidates once each, 100 connections: ${Math.round(all.length / cold.duration)} req/s over ${cold.duration.toFixed(1)} s, p50 ${cold.latency.p50} ms, p99 ${cold.latency.p99} ms, errors ${cold.errors}, non2xx ${cold.non2xx}`);
 await pool.end();
 redis.disconnect();

@@ -1,4 +1,4 @@
-import { text, integer, timestamp, serial, primaryKey, jsonb } from "drizzle-orm/pg-core";
+import { text, integer, timestamp, serial, primaryKey, jsonb, index } from "drizzle-orm/pg-core";
 import { outboxTables } from "../../shared/outbox.js";
 
 export const SCHEMA = "results";
@@ -28,7 +28,7 @@ export const resultRows = s.table("result_rows", {
   candidateId: text("candidate_id").notNull(),
   rank: integer("rank").notNull(),
   data: jsonb("data").notNull(),
-}, (t) => [primaryKey({ columns: [t.revision, t.candidateId] })]);
+}, (t) => [primaryKey({ columns: [t.revision, t.candidateId] }), index("result_rows_merit").on(t.revision, t.rank, t.candidateId)]);
 
 // Read model for the public admit card QR check (invariant 8), built only from
 // admit_card.issued / admit_card.withdrawn events, so it keeps answering when

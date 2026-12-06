@@ -29,9 +29,17 @@ async function revisions() {
 const visible = async () => (await revisions()).filter((r) => new Date(r.publish_at) <= now());
 
 // Rows of a revision never change, so they are cached for an hour.
-async function rowFor(revision: number, candidateId: string) {
+// A lookup needs a row and a selection per visible revision; they are fetched
+// from Redis in one MGET (one round trip) and passed in as `pre`.
+type Pre = Map<string, string | null>;
+async function prefetch(revs: number[], candidateId: string): Promise<Pre> {
+  const keys = revs.flatMap((r) => [`res:${r}:${candidateId}`, `sel:${r}:${candidateId}`]);
+  const vals = keys.length ? await redis().mget(...keys) : [];
+  return new Map(keys.map((k, i) => [k, vals[i]]));
+}
+async function rowFor(revision: number, candidateId: string, pre?: Pre) {
   const k = `res:${revision}:${candidateId}`;
-  const c = await redis().get(k);
+  const c = pre?.has(k) ? pre.get(k) : await redis().get(k);
   if (c) return c === "-" ? null : JSON.parse(c);
   const r = (await db.execute(sql`select data from results.result_rows where revision = ${revision} and candidate_id = ${candidateId}`)).rows[0] as any;
   await redis().set(k, r ? JSON.stringify(r.data) : "-", "EX", 3600);
@@ -41,13 +49,17 @@ async function rowFor(revision: number, candidateId: string) {
 // Selection in a revision: the first `posts` candidates in merit order, dealt to
 // departments round-robin (D18). Same rule as the announcement, so the candidate,
 // the department notice and the QR check always agree.
-async function selectionFor(rev: { revision: number; rows: number }, candidateId: string, rank: number) {
+async function selectionFor(rev: { revision: number; rows: number }, candidateId: string, rank: number, pre?: Pre) {
   const k = `sel:${rev.revision}:${candidateId}`;
-  const c = await redis().get(k);
+  const c = pre?.has(k) ? pre.get(k) : await redis().get(k);
   if (c) return c === "-" ? null : c;
-  const pos = Number(((await db.execute(sql`select count(*)::int n from results.result_rows where revision = ${rev.revision}
-    and (rank < ${rank} or (rank = ${rank} and candidate_id < ${candidateId}))`)).rows[0] as any).n);
-  const dept = pos < postsFor(rev.rows) ? departmentFor(pos + 1) : null;
+  // Merit position = how many rows come before this one. Only the first `posts`
+  // positions can be selected, so the count stops there: at most `posts` index
+  // entries (result_rows_merit), never a scan of the whole revision.
+  const posts = postsFor(rev.rows);
+  const pos = Number(((await db.execute(sql`select count(*)::int n from (select 1 from results.result_rows where revision = ${rev.revision}
+    and (rank, candidate_id) < (${rank}, ${candidateId}) limit ${posts}) ahead`)).rows[0] as any).n);
+  const dept = pos < posts ? departmentFor(pos + 1) : null;
   await redis().set(k, dept ?? "-", "EX", 3600);
   return dept;
 }
@@ -64,10 +76,11 @@ app.get("/results/:candidateId", auth("candidate", "controller"), async (req, re
     const next = (await revisions())[0];
     return res.status(404).json({ status: "NOT_PUBLISHED", message: "Results have not been published yet.", announcedFor: next?.publish_at ?? null });
   }
+  const pre = await prefetch(vis.map((r) => r.revision), id);
   const history = [];
   let prev: any = null;
   for (const r of vis) {
-    const row = await rowFor(r.revision, id);
+    const row = await rowFor(r.revision, id, pre);
     if (!row) continue;
     history.push({
       revision: r.revision, publishedAt: r.publish_at, reason: r.reason, rank: row.rank, normalised: row.normalised,
@@ -79,7 +92,7 @@ app.get("/results/:candidateId", auth("candidate", "controller"), async (req, re
   const cur = prev;
   // Selection across revisions (invariant 8: a withdrawn selection shows as such).
   const selHistory: { revision: number; department: string | null }[] = [];
-  for (const h of history) selHistory.push({ revision: h.revision, department: await selectionFor(vis.find((v) => v.revision === h.revision)!, id, h.rank) });
+  for (const h of history) selHistory.push({ revision: h.revision, department: await selectionFor(vis.find((v) => v.revision === h.revision)!, id, h.rank, pre) });
   const nowSel = selHistory.at(-1)!.department;
   const everSel = selHistory.filter((x) => x.department);
   const selection = nowSel
