@@ -21,7 +21,8 @@ export const deptSecret = (dept: string) => hmac(process.env.DEPT_SECRET ?? "dev
 // budget: what the vendor can send inside the deadline, minus the SMS backlog
 // already queued. Anyone beyond the budget goes to WhatsApp first (costs more,
 // reliable, late receipts); either channel falls back to the other if it fails.
-export const SMS_PER_SECOND = Number(process.env.SMS_RATE ?? 100);
+// One setting for both the queue limiter and the result-day SMS budget.
+export const SMS_PER_SECOND = Number(process.env.SMS_RATE_PER_SEC ?? 100);
 export const NOTIFY_DEADLINE_S = Number(process.env.NOTIFY_DEADLINE_S ?? 30 * 60);
 export const smsBudget = (backlog: number, rate = SMS_PER_SECOND, deadlineS = NOTIFY_DEADLINE_S, headroom = 0.8) =>
   Math.max(0, Math.floor(rate * deadlineS * headroom) - backlog);

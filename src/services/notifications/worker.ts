@@ -9,7 +9,7 @@ import { startClock } from "../../shared/clock.js";
 import { ensureBucket } from "../../shared/s3.js";
 import { log } from "../../shared/logger.js";
 import { SCHEMA } from "./schema.js";
-import { sendOne, fallbackSweep, planRevision, deptSweep, createNotifications } from "./send.js";
+import { sendOne, fallbackSweep, planRevision, deptSweep, createNotifications, SMS_PER_SECOND } from "./send.js";
 
 enableChaos();
 await holdWhileDown();
@@ -52,7 +52,7 @@ const sms = worker("notify-sms", async (job) => {
   }
 }, {
   concurrency: 20,
-  limiter: { max: Number(process.env.SMS_RATE_PER_SEC ?? 100), duration: 1000 },
+  limiter: { max: SMS_PER_SECOND, duration: 1000 }, // the same figure the result-day SMS budget uses
 });
 worker("notify-whatsapp", async (job) => sendOne(job.data.notificationId, "WHATSAPP"), { concurrency: 20 });
 
