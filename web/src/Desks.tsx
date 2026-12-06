@@ -186,7 +186,7 @@ function Department({ t }: { t: string }) {
         stats={[["Revisions received", msgs.length], ["Currently selected", latest?.selected?.length ?? 0]]} />
       <div className="sheet">
         <label className="in" style={{ maxWidth: 240 }}><span>Department</span>
-          <select value={dept} onChange={(e) => setDept(e.target.value)}>{Array.from({ length: 8 }, (_, i) => `DEPT-0${i + 1}`).map((d) => <option key={d}>{d}</option>)}</select></label>
+          <select value={dept} onChange={(e) => setDept(e.target.value)}>{Array.from({ length: 40 }, (_, i) => `DEPT-${String(i + 1).padStart(2, "0")}`).map((d) => <option key={d}>{d}</option>)}</select></label>
         {msgs.length ? msgs.map((m) => (
           <section className="field" key={m.id}>
             <div className="cap">Revision {m.revision}: {m.payload.reason}</div>

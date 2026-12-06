@@ -4,7 +4,6 @@ import { sql } from "drizzle-orm";
 import { db } from "../../shared/db.js";
 import { getObject, putObject } from "../../shared/s3.js";
 import { emit } from "../../shared/outbox.js";
-import { hmac } from "../../shared/crypto.js";
 import { config } from "../../shared/config.js";
 import { SCHEMA } from "./schema.js";
 

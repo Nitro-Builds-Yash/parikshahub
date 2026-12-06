@@ -192,7 +192,7 @@ Run with `docker compose run --rm tests npm run scenario -- all --seed 42`. Ever
 | 11 | Scoring worker crash during re-score | **Pass** | Worker killed mid-run; every sheet scored exactly once |
 | 12 | Results at the minute; lookups without scoring | **Pass** | 20/20 hidden at T−2s, visible at T; 403 cross-candidate; scoring-api and scoring-worker held down (`chaos:down`) while 200 lookups all answer |
 | 13 | SMS 100/s with silent drops; reach everyone; no duplicates | **Pass** | 1,500 notified in 36 s; the 41 silent drops recovered via WhatsApp; worker killed mid-run; 0 duplicates |
-| 14 | Corrected revision, departments notified, one down for a day | **Pass** | Injected sign error in shift 2 normalisation; ranks changed; 8 departments notified; the down one delivered after 6 attempts across a (virtual) day; pull API works; selection QR codes from revision 1 that revision 2 withdrew or moved now check as NOT VALID, unchanged ones stay valid |
+| 14 | Corrected revision, departments notified, one down for a day | **Pass** | Injected sign error in shift 2 normalisation; ranks changed; 20 departments with selections notified (40 configured); the down one delivered after several attempts across a (virtual) day; pull API works; selection QR codes from revision 1 that revision 2 withdrew or moved now check as NOT VALID, unchanged ones stay valid |
 | 15 | Late, out-of-order attendance | **Pass** | Stale and repeated records ignored; 3 absent candidates' sheets flagged, not scored; others publish |
 | 16 | Corrupt image does not block | **Pass** | 3 corrupt flagged + alerted; everything else processed; rescans recovered |
 | 17 | Event shape change, old and new side by side | **Pass** | v1 and v2 replicas in one group; each compatible event handled once; breaking v3 left pending |
@@ -210,7 +210,6 @@ Also covered: property test over 150 random worlds and random cancellation seque
 - **Selection to departments is a stand-in** (D18): merit order dealt round-robin, not real post preferences.
 - **The OMR "image" is simulated**: bytes with a header and JSON, not a real scan. The reading step is isolated in `readSheet()`, which is where a real OMR engine would plug in.
 - **Demo-grade auth**: candidates log in with application number + DOB; staff use fixed demo passwords.
-- **Departments:** the demo and CI run 8 department endpoints (`DEPARTMENTS`), not the board's ~40; nothing in the code depends on the number.
 - **The simulator serves the question paper with its answers** (`/hub/paper/:shift`) so demo buttons can build keys; on a public demo that is visible to anyone. The platform's own keys need an expert or controller token.
 - **The hub simulator keeps state in memory.** Restarting it loses its "good originals" for rescans. Fine for a simulator.
 - **The live demo runs in one process** (`src/allinone.ts`) to fit a free 512 MB instance, with chaos kills disabled there. Worker kills are shown with docker compose and in CI.

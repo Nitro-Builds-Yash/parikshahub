@@ -49,7 +49,7 @@ app.post("/admin/centres/seed", auth("controller"), async (req, res) => {
   res.json({ centres, seats: seatCount });
 });
 
-app.get("/admin/centres", auth("controller", "hub"), async (req, res) => {
+app.get("/admin/centres", auth("controller", "hub"), async (_req, res) => {
   const { rows } = await db.execute(sql`select * from allocation.centres order by id`);
   res.json(rows);
 });

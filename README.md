@@ -38,7 +38,7 @@ Open **http://localhost:8080**.
 | Subject expert | `expert` / `expert-demo` | answer key versions, publish provisional/final, objections by question |
 | Scanning hub | `hub` / `hub-demo` | broken/resumed and duplicate uploads, rescans, batch status |
 | Finance | `finance` / `finance-demo` | money collected and refunded, payments waiting on the bank |
-| Department | `department` / `department-demo` | signed selection notices per revision (DEPT-01 to DEPT-08), merit list |
+| Department | `department` / `department-demo` | signed selection notices per revision (DEPT-01 to DEPT-40), merit list |
 | Candidate | `APP0000001` / `1999-03-15` in the demo world; otherwise application number + date of birth ("Seed applicants" prints a few as `sampleLogins`) | fee, seat, admit card (with photo change), result, objections, messages |
 
 On the sign-in form, "Board staff" shows one button per staff role that fills in its demo login. The demo world includes 28 paid objections (16 upheld and refunded), so the finance and expert desks have real numbers.
@@ -65,9 +65,9 @@ The same runs on every push in GitHub Actions (`.github/workflows/ci.yml`), from
 
 ```bash
 docker compose up -d --scale scoring-worker=3 --scale allocation-worker=2   # more workers
-docker compose kill allocation-worker                                       # kill one; compose restarts it
+docker compose kill allocation-worker                                       # kill one (docker compose start allocation-worker brings it back)
 docker compose stop scoring-api scoring-worker                              # scenario 12: results still served
-docker compose exec redis redis-cli set chaos:kill:scoring-worker 1         # kill mid-job (what the runner does)
+docker compose exec redis redis-cli set chaos:kill:scoring-worker 1         # crash it mid-job; compose restarts it (what the runner does)
 docker compose logs -f allocation-worker | grep <trace-id>                  # follow one request across services
 ```
 
@@ -85,7 +85,9 @@ docker compose run --rm tests npm run rebuild:results
 src/shared/         outbox, inbox consumer, queues, clock, tracing, auth, S3, events catalogue
 src/services/<svc>/ schema.ts (Drizzle), api.ts, worker.ts + domain logic
 src/simulators/     payment gateway + scanning hub simulators, clock control
-src/web/            edge server;  web/ = React + Vite UI
+src/web/            edge server (+ on-demand scenario runs);  web/ = React + Vite UI
+src/allinone.ts     every service in one process, for the free live backend
+src/demo.ts         builds the demo world
 drizzle/<svc>/      migrations per service schema
 scenarios/          runner, scenarios, invariant checks
 tests/              unit/property tests, live scenario tests

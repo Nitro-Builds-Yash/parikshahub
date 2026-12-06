@@ -59,7 +59,7 @@ app.get("/admin/objections", auth("controller", "expert"), async (_req, res) => 
 });
 
 // --- review queue (scenario 8) ---
-app.get("/admin/review-queue", auth("controller"), async (req, res) => {
+app.get("/admin/review-queue", auth("controller"), async (_req, res) => {
   const { rows } = await db.execute(sql`select s.serial, s.status, s.problem, s.shift, r.answers, r.unreadable from scoring.sheets s
     left join scoring.reads r on r.serial = s.serial where s.status in ('NEEDS_REVIEW','CORRUPT') order by s.received_at limit 200`);
   res.json(rows);

@@ -151,7 +151,7 @@ export const scenarios: Scenario[] = [
       const before = await one(`select count(*)::int n from allocation.admit_cards where status = 'READY'`);
       const up = await api("PUT", `${U.registration}/applicants/${target}/photo`, { imageBase64: NEW_PHOTO }, t);
       log("photo update:", up.status, JSON.stringify(up.body));
-      const v2 = await waitFor("v2 card ready", async () => one(`select * from allocation.admit_cards where candidate_id = $1 and version = 2 and status = 'READY'`, [target]), 60_000, 200);
+      await waitFor("v2 card ready", async () => one(`select * from allocation.admit_cards where candidate_id = $1 and version = 2 and status = 'READY'`, [target]), 60_000, 200);
       const during = await one(`select count(*)::int n from allocation.admit_cards where status = 'READY'`);
       log(`bulk progress when v2 was ready: ${during.n}/${n} (was ${before.n} at photo update)`);
       assert(during.n < n, "urgent card finished before the bulk run");
@@ -312,7 +312,7 @@ export const scenarios: Scenario[] = [
   {
     id: "s12",
     title: "Results go live at the announced minute for everyone; lookups need only the read model",
-    async run({ seed, n, log }) {
+    async run({ seed, n }) {
       await baseline(n, seed);
       await uploadAllSheets(seed);
       const fin = await publishKeys("FINAL");

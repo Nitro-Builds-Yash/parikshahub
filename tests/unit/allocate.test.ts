@@ -83,7 +83,7 @@ describe("allocate", () => {
             const before = new Map(current);
             const r = reallocateAfterCancellation(current, cands, seats, cancelled);
             const seatById = new Map(seats.map((s) => [s.id, s]));
-            for (const [cid, sid] of r.assignments) expect(cancelled.has(seatById.get(sid)!.centreId)).toBe(false);
+            for (const [, sid] of r.assignments) expect(cancelled.has(seatById.get(sid)!.centreId)).toBe(false);
             expect(new Set(r.assignments.values()).size).toBe(r.assignments.size);
             // nobody outside a cancelled centre moved
             for (const [cid, sid] of before) if (!cancelled.has(seatById.get(sid)!.centreId)) expect(r.assignments.get(cid)).toBe(sid);
