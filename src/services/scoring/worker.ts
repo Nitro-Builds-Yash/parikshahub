@@ -1,7 +1,7 @@
 import { enableChaos, holdWhileDown } from "../../shared/chaos.js";
 import { sql } from "drizzle-orm";
 import { runMigrations } from "../../shared/db.js";
-import { worker } from "../../shared/queue.js";
+import { worker, enqueue } from "../../shared/queue.js";
 import { startRelay } from "../../shared/outbox.js";
 import { subscribe } from "../../shared/consumer.js";
 import { startClock } from "../../shared/clock.js";
@@ -21,6 +21,12 @@ subscribe({
   schema: SCHEMA,
   group: "scoring",
   handlers: {
+    // Step 1 of the revised-key chain, driven by the event (which the outbox
+    // guarantees): plan the re-scoring. If enqueueing fails the event is not
+    // acknowledged and comes back; the job id makes a second plan a no-op.
+    "answer_key.published": async (_tx, e) => {
+      await enqueue("scoring", "rescore-plan", { keyId: e.data.keyId }, { jobId: `rescore-plan:${e.data.keyId}` });
+    },
     "applicant.ready": async (tx, e) => {
       await tx.execute(sql`insert into scoring.candidates (id, dob) values (${e.data.applicantId}, ${e.data.dob}) on conflict do nothing`);
     },

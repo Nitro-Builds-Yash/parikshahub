@@ -196,7 +196,9 @@ export async function publishKey(shift: number, stage: "PROVISIONAL" | "FINAL", 
     if (stage === "FINAL") await decideObjections(tx, shift);
     return k;
   });
-  await enqueue("scoring", "rescore-plan", { keyId: key.id }, { jobId: `rescore-plan:${key.id}` });
+  // Fast path; the scoring worker also plans it from the answer_key.published
+  // event, so a crash right here loses nothing (same job id, planned once).
+  await enqueue("scoring", "rescore-plan", { keyId: key.id }, { jobId: `rescore-plan:${key.id}` }).catch(() => {});
   return key;
 }
 

@@ -7,7 +7,7 @@ An exam platform for the (fictional) Saptagiri State Recruitment Board, covering
 - **Optional live demo** (Algohire confirmed no deployment is needed; everything is meant to run locally with `docker compose`): **https://parikshahub-zeta.vercel.app**. Demo candidate: `APP0000001` / `1999-03-15`; staff logins below.
   The web app is served by Vercel (`vercel.json`), which proxies `/api/*` to the backend at https://parikshahub-nmvp.onrender.com. Vercel's serverless functions cannot hold the stream consumers, BullMQ workers and outbox relays this design needs, so the backend runs as one long-lived process on Render (`src/allinone.ts`, to fit a free 512 MB instance). Free tier: the first visit after 15 idle minutes takes 1–2 minutes while the backend wakes and rebuilds the demo world; `/demo-status` shows when it is ready. The real topology is `docker-compose.yml`.
 - **Walkthrough video:** _to be added_
-- **Docs:** [solution](docs/solution.md) · [events and queues](docs/events.md) · [OpenAPI](docs/openapi.yaml) · [operations](docs/operations.md)
+- **Docs:** [solution](docs/solution.md) · [brief coverage, line by line](docs/coverage.md) · [events and queues](docs/events.md) · [OpenAPI](docs/openapi.yaml) · [operations](docs/operations.md)
 
 ## Run it (only Docker needed)
 

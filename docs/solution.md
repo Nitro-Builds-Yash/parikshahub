@@ -167,6 +167,8 @@ A state change and its event are written in one DB transaction. A relay publishe
 
 **D27: A card with no seat behind it is withdrawn.** When a run is activated, any card whose candidate has no seat in it (centre cancelled, nothing left) becomes INVALID and an `admit_card.withdrawn` event is emitted. Invariant check I8 now also fails on a valid card with no seat, or on a QR check that disagrees with the card.
 
+**D28: The revised-key chain is driven by events and gated, never partial.** `answer_key.published` (outbox) makes the scoring worker plan the re-score (idempotent job id; the API also enqueues it as a fast path, so a crash between commit and enqueue loses nothing). Score jobs retry and only do what is missing (S11). Publication is refused with the list of blockers until every sheet is scored on the final key and the review queue is empty. The snapshot, its import and the announcement are each idempotent by revision. If any step fails, the previous published revision stays as it is; nothing half-done is ever visible. Full table: [coverage.md](coverage.md#architecture).
+
 **D16: Admit card versions by fingerprint.** A card is current if its (seat, photo version) matches the candidate's. Re-running a batch skips current cards. A crashed `GENERATING` row is finished under the same version, so there are no gaps and no duplicates.
 
 ---
