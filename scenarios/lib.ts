@@ -142,6 +142,13 @@ export async function settle(timeoutMs = 300_000) {
     quiet = r.undelivered === 0 && r.unplanned === 0 ? quiet + 1 : 0;
     return quiet >= 5;
   }, timeoutMs, 1000).catch(() => {});
+  // Card generation runs in the background after an allocation is activated; on a
+  // slow host it can still be going when a short scenario ends. Let it finish
+  // (every seated candidate holds a READY card) before checking the QR read model.
+  await waitFor("admit card generation idle", async () => (await one(`select
+      (select count(*)::int from allocation.admit_cards where status = 'GENERATING') +
+      (select count(*)::int from allocation.runs r join allocation.assignments a on a.run_id = r.id where r.status = 'ACTIVE'
+         and not exists (select 1 from allocation.admit_cards ac where ac.candidate_id = a.candidate_id and ac.status = 'READY')) as n`)).n === 0, 180_000, 1000).catch(() => {});
   await waitFor("QR check read model caught up", async () => (await one(`select count(*)::int n from allocation.admit_cards ac left join results.card_checks rc on rc.candidate_id = ac.candidate_id and rc.version = ac.version
     where ac.status in ('READY', 'INVALID') and ((ac.status = 'READY') is distinct from (rc.status = 'VALID'))`)).n === 0, 60_000, 1000).catch(() => {});
   await waitFor("refunds settled", async () => (await one(`select count(*)::int n from registration.refunds where status = 'PENDING'`)).n === 0, 60_000, 1000).catch(() => {});
