@@ -4,7 +4,7 @@
 
 An exam platform for the (fictional) Saptagiri State Recruitment Board, covering application → fee → seat allocation → admit cards → answer-sheet scanning → scoring → normalisation → result publication. It is built so that the brief's invariants hold under retries, duplicates, crashes and restarts.
 
-- **Optional live demo** (Algohire confirmed no deployment is needed; everything is meant to run locally with `docker compose`): **https://parikshahub-zeta.vercel.app**. Demo candidate: `APP0000001` / `1999-03-15`; staff logins below.
+- **Live demo:** **https://parikshahub-zeta.vercel.app**, with demo data and a login for each role. Demo candidate: `APP0000001` / `1999-03-15`; staff logins below.
   The web app is served by Vercel (`vercel.json`), which proxies `/api/*` to the backend at https://parikshahub-nmvp.onrender.com. Vercel's serverless functions cannot hold the stream consumers, BullMQ workers and outbox relays this design needs, so the backend runs as one long-lived process on Render (`src/allinone.ts`, to fit a free 512 MB instance). Free tier: the first visit after 15 idle minutes takes 1–2 minutes while the backend wakes and rebuilds the demo world; `/demo-status` shows when it is ready. The real topology is `docker-compose.yml`.
 - **Walkthrough video:** _to be added_
 - **Docs:** [solution](docs/solution.md) · [brief coverage, line by line](docs/coverage.md) · [events and queues](docs/events.md) · [OpenAPI](docs/openapi.yaml) · [operations](docs/operations.md)
@@ -84,7 +84,7 @@ docker compose run --rm tests npm run rebuild:results
 ```
 src/shared/         outbox, inbox consumer, queues, clock, tracing, auth, S3, events catalogue
 src/services/<svc>/ schema.ts (Drizzle), api.ts, worker.ts + domain logic
-src/simulators/     payment gateway + scanning hub simulators, clock control
+src/simulators/     payment gateway, scanning hubs, SMS, WhatsApp, departments (each with fault switches), clock
 src/web/            edge server (+ on-demand scenario runs);  web/ = React + Vite UI
 src/allinone.ts     every service in one process, for the free live backend
 src/demo.ts         builds the demo world

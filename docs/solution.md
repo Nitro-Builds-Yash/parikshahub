@@ -36,6 +36,14 @@ Order of work: shared core → payments (S1) → allocation and admit cards (S2�
 | R16 | Corrections are new numbered revisions, never edits | Invariant 7 | `results.revisions`; lookups return the full revision history with reasons |
 | R17 | Time is controllable | Architecture section | Shared virtual clock (offset in Redis) used by every service |
 | R18 | One trace id across request, job and event | Architecture section | `x-trace-id` → `job.data._trace` → `envelope.traceId`, logged on every line |
+| R19 | Fee-waived applicants never touch the gateway | Facts: "full waiver for eligible applicants" | Waived applicants become ready at application; no order is created for them |
+| R20 | A silent SMS drop is detected and the candidate reached another way, once per channel | IT cell, invariant 9 | No receipt within a timeout → WhatsApp once; deliveries keyed (notification, channel) (D20) |
+| R21 | 9 lakh told within 30 minutes despite a 100/s SMS vendor | Facts: result day | SMS budget per wave, overflow WhatsApp-first (D23, S19) |
+| R22 | A department learns of every selection change, even after downtime | Departments, invariant 7 | Signed webhooks retried with back-off for as long as it takes, plus a pull API (D21, S14) |
+| R23 | An objection is charged once and refunded exactly once if upheld | Finance, invariant 1 | ₹100 per question through the same order/refund path as the fee; refund keyed by the captured txn (D22, S9) |
+| R24 | Late or out-of-order attendance never scores an absent candidate's sheet | S15 | Attendance records ordered by the centre's own sequence; sheets of absent candidates flagged and withheld (D19) |
+| R25 | Merit is reproducible to the last tie | Facts: merit | Normalised mark (2 dp) desc, fewer wrong answers, earlier DOB; then a shared rank, listed by candidate id (D9) |
+| R26 | The helpdesk can answer "where is my card" and "why did my marks change" without engineers | Candidate helpdesk | Card status with progress (S6); per-question change list between key versions on the result page and in lineage (S10) |
 
 ---
 
@@ -92,40 +100,48 @@ flowchart LR
     R[registration\napplicants, payments]
     A[allocation\ncentres, seats, admit cards]
     S[scoring\nsheets, keys, marks, normalisation]
-    RS[results\nread model]
+    RS[results\nread models: results, QR checks]
+    N[notifications\nSMS, WhatsApp, departments]
   end
   subgraph Workers
     RW[registration-worker\nreconcile, settle, refund]
     AW[allocation-worker\nallocate, cards]
     SW[scoring-worker\nread, score, publish]
-    RSW[results-worker\nimport snapshots]
+    RSW[results-worker\nimport snapshots, card checks]
+    NW[notifications-worker\nplan, send, fall back, departments]
   end
   PG[(Postgres\none schema per service)]
   RD[(Redis\nstreams = events\nBullMQ = queues\nclock)]
   S3[(S3: RustFS\nphotos, sheets,\ncards, snapshots)]
-  SIM[simulators\ngateway, hubs, clock]
-  W --> R & A & S & RS
-  R & A & S & RS --- PG
-  RW & AW & SW & RSW --- PG
-  R -. outbox .-> RD
-  RD -. applicant.ready .-> AW & SW
+  SIM[simulators\ngateway, hubs, SMS,\nWhatsApp, departments, clock]
+  W --> R & A & S & RS & N
+  R & A & S & RS & N --- PG
+  RW & AW & SW & RSW & NW --- PG
+  R & A & S & RS -. outbox .-> RD
+  RD -. applicant.ready .-> AW & SW & NW
+  RD -. objection.decided .-> RW
+  RD -. admit_card events .-> RSW & NW
   SW -. results.snapshot_ready .-> RSW
-  AW & SW & RW <--> RD
+  RSW -. results.revision_published .-> NW
+  AW & SW & RW & NW <--> RD
   A & S & RS & AW & SW & RSW --- S3
-  R <--> SIM
+  R & RW <--> SIM
   SIM -->|sheet uploads| S
+  NW -->|SMS, WhatsApp, signed webhooks| SIM
+  SIM -->|delivery receipts| N
 ```
 
 **Services and what each owns** (a service never reads another's schema):
 
 | Service | Owns (schema) | Publishes | Consumes | Workers / queues |
 |---|---|---|---|---|
-| registration | applicants, payment orders, gateway txns, refunds | `applicant.ready`, `applicant.photo_updated`, `payment.confirmed`, `refund.issued` | — | `registration-reconcile` (sweep every 10 s, settlements every 15 s), `registration-refunds` |
-| allocation | candidates (copy), centres, seats, runs, assignments, admit cards | `allocation.activated`, `admit_card.issued` | `applicant.ready`, `applicant.photo_updated` | `allocation` (runs, concurrency 1), `admit-cards` (bulk 10 / urgent 1, dirty sweep) |
-| scoring | candidates (dob), batches, sheets, reads, keys, marks, norm runs, publications | `answer_key.published`, `results.snapshot_ready`, `alert.raised` | `applicant.ready` | `scoring` (read, score, rescore-plan, publish) |
-| results | revisions, result rows | — | `results.snapshot_ready` | consumer only |
+| registration | applicants, payment orders, gateway txns, refunds | `applicant.ready`, `applicant.photo_updated`, `payment.confirmed`, `refund.issued` | `objection.decided` (refunds upheld objections) | `registration-reconcile` (sweep every 10 s, settlements every 15 s), `registration-refunds` |
+| allocation | candidates (copy), centres, seats, runs, assignments, admit cards | `allocation.activated`, `admit_card.issued`, `admit_card.withdrawn` | `applicant.ready`, `applicant.photo_updated` | `allocation` (runs, concurrency 1), `admit-cards` (bulk 10 / urgent 1, dirty sweep) |
+| scoring | candidates (dob), batches, sheets, reads, keys, marks, norm runs, objections, publications | `answer_key.published`, `objection.decided`, `results.snapshot_ready`, `alert.raised` | `applicant.ready`, `payment.confirmed`, `answer_key.published` (plans the re-score) | `scoring` (read, score, rescore-plan, publish) |
+| results | revisions, result rows, card checks (QR read model) | `results.revision_published` (at the announced minute) | `results.snapshot_ready`, `admit_card.issued`, `admit_card.withdrawn` | consumer and announcer only |
+| notifications | recipients, notifications, deliveries (one row per channel), department messages | — | `applicant.ready` (contact details), `admit_card.issued` (reissued cards), `results.revision_published` | `notify-plan`, `notify-sms` (100/s limiter), `notify-whatsapp`, `notify-sweep` (fallback, departments) |
 
-**Why these boundaries.** Each boundary follows a hand-over in the real process, with a different owner and load profile: money (finance), seats and cards (controller), sheets and marks (scanning agency + experts), and the public result-day read path (IT). The results service is split out so result day can scale and survive on its own. Workers are separate containers from their APIs, so each scales and dies independently.
+**Why these boundaries.** Each boundary follows a hand-over in the real process, with a different owner and load profile: money (finance), seats and cards (controller), sheets and marks (scanning agency + experts), the public result-day read path (IT), and talking to the outside world (vendors and departments), which is slow, unreliable and paid per message. The results service is split out so result day can scale and survive on its own. Workers are separate containers from their APIs, so each scales and dies independently.
 
 **How data crosses boundaries.** Small facts go as events (`applicant.ready`). Big immutable data goes as a **file in object storage plus an event that points to it, with its SHA-256** (`results.snapshot_ready`). That's how the results service gets 9 lakh rows without reading scoring's database.
 
@@ -214,7 +230,7 @@ Also covered: property test over 150 random worlds and random cancellation seque
 - **The hub simulator keeps state in memory.** Restarting it loses its "good originals" for rescans. Fine for a simulator.
 - **The live demo runs in one process** (`src/allinone.ts`) to fit a free 512 MB instance, with chaos kills disabled there. Worker kills are shown with docker compose and in CI.
 - **Objection decisions use the first FINAL key per shift.** A second FINAL key does not re-decide objections (a deliberate choice: a refund, once made, stays made).
-- Result lookups do one SQL query per uncached revision row. That's fine at ~6,000 req/s per process (operations.md), but an edge cache of the immutable rows would be the next step.
+- Result lookups do one SQL query per uncached revision row. That's fine at about 4,000–6,400 req/s per process, depending on the machine (operations.md), but an edge cache of the immutable rows would be the next step.
 
 ## 8. Where I used AI and how I checked it
 

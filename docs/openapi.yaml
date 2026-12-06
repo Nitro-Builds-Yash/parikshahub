@@ -112,6 +112,8 @@ paths:
     get: { summary: "Run status, input/output hashes, allocated, unallocated", parameters: [{ name: id, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: run } } }
   /allocation/admin/assignments:
     get: { summary: "Controller/hub: who sits where (active run)", parameters: [{ name: centreId, in: query, schema: { type: string } }], responses: { "200": { description: list } } }
+  /allocation/admin/stats:
+    get: { summary: "Controller: candidates, centres (and cancelled ones), seats, the active run with its output hash, VERIFY run outcomes, cards by status", responses: { "200": { description: stats } } }
   /allocation/candidates/{id}/admit-card:
     get:
       summary: "Where is my admit card? NOT_ALLOCATED | QUEUED | GENERATING (with progress) | READY"
@@ -169,6 +171,7 @@ paths:
       summary: "Controller: publish results at an announced minute (409 unless ready)"
       requestBody: { content: { application/json: { schema: { type: object, properties: { publishAt: { type: string, format: date-time }, reason: { type: string } } } } } }
       responses: { "202": { description: queued }, "409": { description: blockers } }
+    get: { summary: "Controller: every publication (normalisation version, publishAt, snapshot key and SHA-256, status)", responses: { "200": { description: list } } }
   /scoring/admin/candidates/{id}/lineage:
     get: { summary: "Every mark for a candidate with sheet image hash, key version and per-question changes", parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: list } } }
 
@@ -225,9 +228,83 @@ paths:
     post: { summary: "Controller: make one worker process exit mid-work (compose restarts it)", responses: { "200": { description: ok } } }
   /simulators/control/clock:
     post: { summary: "Controller: set the virtual clock ({ now: ISO } or { now: null } for real time)", responses: { "200": { description: ok } } }
+    get: { summary: "Controller: the platform's current (virtual) time", responses: { "200": { description: "{ now }" } } }
   /simulators/hub/run:
     post: { summary: "Controller/hub: simulate a hub printing and uploading sheets, with faults { breakAfter, duplicateBatch, unreadable, corrupt }", responses: { "200": { description: summary } } }
   /simulators/hub/resume:
     post: { summary: "Resume a broken upload", responses: { "200": { description: summary } } }
   /simulators/hub/rescan:
     post: { summary: "Upload good rescans of corrupt sheets", responses: { "200": { description: summary } } }
+  /simulators/hub/paper/{shift}:
+    get: { summary: "The simulated question paper with its answers, so demo buttons can build keys (a known limitation: public)", security: [], parameters: [{ name: shift, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: paper } } }
+
+  # Fault switches of the simulators (the brief's "switches to inject the failures").
+  # All need a controller token. A faults call merges the fields given; reset restores the defaults.
+  /simulators/gateway/control/faults:
+    post:
+      summary: Payment gateway faults
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                timeoutNext: { type: integer, description: "next N charge calls hang past the client timeout (the money still moves)" }
+                failNext: { type: integer, description: next N charge calls are declined }
+                duplicateCaptureNext: { type: integer, description: "next N charges capture again even if the order is paid" }
+                duplicateCallback: { type: boolean, description: send every callback twice }
+                dropCallbacks: { type: boolean, description: "send no callbacks; only the status query works" }
+                callbackDelayMs: { type: integer }
+      responses: { "200": { description: current faults } }
+  /simulators/gateway/control/replay-callback:
+    post: { summary: "Send an order's last callback again now (the late duplicate of scenario 1)", requestBody: { content: { application/json: { schema: { type: object, properties: { orderId: { type: string } } } } } }, responses: { "200": { description: replayed }, "404": { description: no callback yet } } }
+  /simulators/gateway/control/ledger:
+    get: { summary: "Every capture and refund the gateway made (what invariant 1 is checked against)", responses: { "200": { description: "{ captures[], refunds[] }" } } }
+  /simulators/gateway/control/reset:
+    post: { summary: "Clear orders and refunds; faults back to defaults", responses: { "200": { description: ok } } }
+  /simulators/sms/control/faults:
+    post:
+      summary: "SMS vendor faults (defaults: 100 a second, 2% dropped silently)"
+      requestBody: { content: { application/json: { schema: { type: object, properties: { dropPct: { type: number }, ratePerSec: { type: integer }, receiptDelayMs: { type: integer }, down: { type: boolean } } } } } }
+      responses: { "200": { description: current settings } }
+  /simulators/sms/control/stats:
+    get: { summary: "Sends, silent drops, rate-limited calls, and references sent more than once (invariant 9)", responses: { "200": { description: stats } } }
+  /simulators/sms/control/reset:
+    post: { summary: "Clear the SMS ledger; settings back to defaults", responses: { "200": { description: ok } } }
+  /simulators/whatsapp/control/faults:
+    post:
+      summary: "WhatsApp vendor faults (reliable, receipts late by default)"
+      requestBody: { content: { application/json: { schema: { type: object, properties: { dropPct: { type: number }, ratePerSec: { type: integer }, receiptDelayMs: { type: integer }, down: { type: boolean } } } } } }
+      responses: { "200": { description: current settings } }
+  /simulators/whatsapp/control/stats:
+    get: { summary: "Sends and references sent more than once", responses: { "200": { description: stats } } }
+  /simulators/whatsapp/control/reset:
+    post: { summary: "Clear the WhatsApp ledger; settings back to defaults", responses: { "200": { description: ok } } }
+  /simulators/departments/control/down:
+    post: { summary: "Take department endpoints down or bring them back", requestBody: { content: { application/json: { schema: { type: object, properties: { departments: { type: array, items: { type: string, example: DEPT-01 } }, down: { type: boolean } } } } } }, responses: { "200": { description: "{ down[] }" } } }
+  /simulators/departments/control/state:
+    get: { summary: "Which departments are down, the notices each received, and how many bad signatures were rejected", responses: { "200": { description: state } } }
+  /simulators/departments/control/reset:
+    post: { summary: "Clear department inboxes and bring every department back up", responses: { "200": { description: ok } } }
+
+  # Served by the edge itself at the site root, not under /api.
+  /demo-status:
+    servers: [{ url: "http://localhost:8080" }]
+    get: { summary: "Whether the demo world is ready (false while it is built after a cold start, or while a scenario runs)", security: [], responses: { "200": { description: "{ ready, message?, candidate? }" } } }
+  /control/scenarios:
+    servers: [{ url: "http://localhost:8080" }]
+    post:
+      summary: >-
+        Controller: run scenarios end to end against this running system, then check all ten invariants (the same
+        runner as the CLI and CI). One run at a time; the demo data is rebuilt afterwards.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: string, example: s04 }, description: "scenario ids s01 to s20" }
+                seed: { type: integer, default: 42 }
+                n: { type: integer, default: 300, description: "candidates; capped by SCENARIO_MAX_N" }
+      responses: { "202": { description: "{ runId, ids, seed, n }" }, "400": { description: no valid scenario id }, "409": { description: a run is already going } }
+    get: { summary: "Controller: the scenario catalogue and the current or last run (log lines, pass or fail)", responses: { "200": { description: "{ catalogue[], current }" } } }

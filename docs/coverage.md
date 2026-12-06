@@ -76,7 +76,7 @@ All 18 from the brief plus S19 (result-day deadline) and S20 (random action sequ
 | Fresh clone to everything running with demo data, one command | `docker compose up` (README) |
 | Several copies of any worker; stop, kill or restart one component | `docker compose up --scale scoring-worker=3`, `docker compose kill …`, chaos switches |
 | Tests, scenario runner, load test the same way | `docker compose run --rm tests …` (README) |
-| Simulators with failure switches: gateway, SMS, WhatsApp, hub, department | `src/simulators/*` (timeouts, duplicate/late callbacks, drop rate, rate limit, late receipts, broken/duplicate/corrupt/unreadable uploads, department down) |
+| Simulators with failure switches: gateway, SMS, WhatsApp, hub, department | `src/simulators/*` (timeouts, duplicate/late callbacks, drop rate, rate limit, late receipts, broken/duplicate/corrupt/unreadable uploads, department down); every switch is in docs/openapi.yaml under `/simulators/*/control` |
 | Public URL, demo data, a login for each role | https://parikshahub-zeta.vercel.app; logins in README; every staff role has its own desk |
 | Automated tests for every scenario and invariant, including failures | `npm run scenario`, `npm run test:live`, CI |
 | Scenario runner: one command, injects faults, checks every invariant, seeded | `scenarios/runner.ts` / `scenarios/run.ts` |
