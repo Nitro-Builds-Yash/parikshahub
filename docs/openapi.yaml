@@ -187,6 +187,16 @@ paths:
       security: []
       parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
       responses: { "200": { description: "{ valid, status, reason, candidateId, name (masked), centreId, shift, seatNo, version }" }, "400": { description: forged }, "404": { description: unknown card } }
+  /results/cards/status/{candidateId}:
+    get:
+      summary: "Candidate (self) or controller: current admit card from the read model (READY with seat and QR token, INVALID with reason, or UNKNOWN). Fallback when allocation is down."
+      parameters: [{ name: candidateId, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: card status }, "403": { description: another candidate } }
+  /results/cards/pdf/{candidateId}:
+    get:
+      summary: "Candidate (self) or controller: the current admit card PDF, read straight from object storage"
+      parameters: [{ name: candidateId, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: application/pdf }, "404": { description: no valid card } }
   /results/selection/verify/{token}:
     get:
       summary: >-

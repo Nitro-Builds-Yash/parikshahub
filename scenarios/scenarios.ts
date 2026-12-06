@@ -104,6 +104,14 @@ export const scenarios: Scenario[] = [
           assert(o.valid === false && nw.valid === true, `${c}: old card not valid, new card valid, with allocation stopped`);
           answered += 2;
         }
+        // "Where is my admit card" and the PDF itself, also with allocation stopped.
+        for (const c of probe.slice(0, 3)) {
+          const t = await candidateToken(c);
+          const st = (await api("GET", `${U.results}/cards/status/${c}`, undefined, t)).body;
+          assert(st.status === "READY" && st.version === 2, `${c}: card status from the read model is the new card`);
+          const pdf = await fetch(`${U.results}/cards/pdf/${c}`, { headers: { authorization: `Bearer ${t}` } });
+          assert(pdf.status === 200 && (await pdf.arrayBuffer()).byteLength > 1000, `${c}: card PDF served without allocation`);
+        }
       } finally {
         await redis.del("chaos:down:allocation-api"); await redis.del("chaos:down:allocation-worker");
       }

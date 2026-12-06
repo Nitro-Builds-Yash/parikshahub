@@ -32,7 +32,7 @@ app.get("/admin/notifications/summary", auth("controller"), async (_req, res) =>
   res.json({ notifications: n, deliveries: d, departments: dept });
 });
 
-app.get("/candidates/:id/notifications", auth(), async (req, res) => {
+app.get("/candidates/:id/notifications", auth("candidate", "controller"), async (req, res) => {
   const id = String(req.params.id);
   const p = principal(req);
   if (p.role === "candidate" && p.sub !== id) throw new HttpError(403, "forbidden");

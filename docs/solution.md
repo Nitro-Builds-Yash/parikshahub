@@ -163,7 +163,7 @@ A state change and its event are written in one DB transaction. A relay publishe
 
 **D25: Selections are checkable and can be invalidated (invariant 8).** A candidate's result shows their selection in each revision (SELECTED, WITHDRAWN or NOT_SELECTED), computed with the same rule as the department notices (D18). A selected candidate gets a signed QR token (candidate, revision, department, HMAC). `GET /results/selection/verify/:token` is public and answers valid only while that selection still stands in the latest published revision; otherwise it says which revision withdrew or moved it. Checked in S14.
 
-**D26: The QR check is a read model.** The brief wants the read models behind admit card status, result lookups and QR checks to be rebuildable from history and to stay up when the services behind them are down. Allocation emits `admit_card.issued` (v2 adds seat and masked name; additive, `minReader` 1) and `admit_card.withdrawn`. The results service keeps `results.card_checks` from those events alone, order-independently, and serves `GET /results/cards/verify/:token`, which the QR page uses. S3 stops the allocation service and checks old and new cards there, then deletes and rebuilds the read model from the event history and compares hashes. A candidate's "where is my card" status stays with the allocation service, which is the thing producing the card.
+**D26: The QR check is a read model.** The brief wants the read models behind admit card status, result lookups and QR checks to be rebuildable from history and to stay up when the services behind them are down. Allocation emits `admit_card.issued` (v2 adds seat and masked name; additive, `minReader` 1) and `admit_card.withdrawn`. The results service keeps `results.card_checks` from those events alone, order-independently, and serves `GET /results/cards/verify/:token`, which the QR page uses. S3 stops the allocation service and checks old and new cards there, then deletes and rebuilds the read model from the event history and compares hashes. Card status and the PDF (straight from object storage) are served from the same read model too, and the web app falls back to them when allocation is down; S3 checks both with allocation stopped.
 
 **D27: A card with no seat behind it is withdrawn.** When a run is activated, any card whose candidate has no seat in it (centre cancelled, nothing left) becomes INVALID and an `admit_card.withdrawn` event is emitted. Invariant check I8 now also fails on a valid card with no seat, or on a QR check that disagrees with the card.
 
@@ -175,7 +175,7 @@ A state change and its event are written in one DB transaction. A relay publishe
 
 ## 6. Scenario status
 
-Run with `docker compose run --rm tests npm run scenario -- all --seed 42`. Every run starts from a clean slate, injects faults, then checks invariants I1–I9 (I10, privacy, is checked through the API in S12).
+Run with `docker compose run --rm tests npm run scenario -- all --seed 42`. Every run starts from a clean slate, injects faults, then checks all ten invariants (I10 by probing every per-candidate endpoint with the wrong tokens).
 
 | # | Scenario | Status | Evidence |
 |---|---|---|---|

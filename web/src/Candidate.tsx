@@ -20,7 +20,9 @@ export function Candidate({ s }: { s: NonNullable<Session> }) {
       call(`/notifications/candidates/${id}/notifications`, { token: s.token }),
       call(`/scoring/candidates/${id}/objections`, { token: s.token }),
     ]);
-    setD({ app: app.body, card: card.body, result: result.body, resultStatus: result.status, payments: Array.isArray(payments.body) ? payments.body : [], messages: Array.isArray(messages.body) ? messages.body : [], decisions: Array.isArray(decisions.body) ? decisions.body : [] });
+    // If the allocation service is down, the results read model still knows the current card.
+    const cardBody = card.status >= 500 ? { ...(await call(`/results/cards/status/${id}`, { token: s.token })).body, fallback: true } : card.body;
+    setD({ app: app.body, card: cardBody, result: result.body, resultStatus: result.status, payments: Array.isArray(payments.body) ? payments.body : [], messages: Array.isArray(messages.body) ? messages.body : [], decisions: Array.isArray(decisions.body) ? decisions.body : [] });
   }, [id, s.token]);
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
 
@@ -138,14 +140,16 @@ function AdmitCard({ s, d, name }: { s: NonNullable<Session>; d: Data; name?: st
       <div>
         <dl className="facts">
           <dt>Candidate</dt><dd>{name}</dd>
-          <dt>Centre</dt><dd>{seat.centre_name} ({seat.centre_id}), district {seat.district}</dd>
+          <dt>Centre</dt><dd>{seat.centre_name === seat.centre_id ? seat.centre_id : `${seat.centre_name} (${seat.centre_id})`}{seat.district ? `, district ${seat.district}` : ""}</dd>
           <dt>Shift</dt><dd>{seat.when ?? seat.shift}</dd>
           <dt>Seat</dt><dd><Digits text={String(seat.seat_no ?? "")} size="md" label={`Seat ${seat.seat_no}`} />{seat.ground_floor ? <span className="note"> ground floor</span> : null}</dd>
         </dl>
+        {d.card.fallback && <p className="note" style={{ marginTop: 8 }}>The admit card service is busy right now; this is your current card from the backup copy, and it downloads and checks the same way.</p>}
         {d.card.version > 1 && <p className="note" style={{ marginTop: 8 }}>This replaces your earlier card. Older versions now show as not valid at the gate.</p>}
         <div className="row" style={{ marginTop: 16 }}>
           <button className="btn" onClick={async () => {
-            const r = await fetch(`/api/allocation/candidates/${id}/admit-card/pdf`, { headers: { authorization: `Bearer ${s.token}` } });
+            let r = await fetch(`/api/allocation/candidates/${id}/admit-card/pdf`, { headers: { authorization: `Bearer ${s.token}` } });
+            if (!r.ok) r = await fetch(`/api/results/cards/pdf/${id}`, { headers: { authorization: `Bearer ${s.token}` } });
             if (r.ok) window.open(URL.createObjectURL(await r.blob()));
           }}>Download admit card</button>
           <a className="btn ghost" href={`/verify/${d.card.verifyToken}`} target="_blank" rel="noreferrer">Check it like the gate officer</a>

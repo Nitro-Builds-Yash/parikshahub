@@ -1,4 +1,4 @@
-import { q, one, sim } from "./lib.js";
+import { q, one, sim, api, U, staff, candidateToken } from "./lib.js";
 
 export type Check = { id: string; ok: boolean; detail: string };
 
@@ -85,6 +85,35 @@ export async function checkInvariants(): Promise<Check[]> {
   add("I9 every candidate notified on >= 1 channel, never twice on a channel", notif.unreached === 0 && sms.duplicateRefs === 0 && wa.duplicateRefs === 0,
     `${notif.total} notifications, ${notif.unreached} not yet delivered; SMS sent ${sms.refs} (dropped silently ${sms.dropped}, duplicates ${sms.duplicateRefs}); WhatsApp ${wa.refs} (duplicates ${wa.duplicateRefs})`);
 
-  // 10. Privacy is checked through the API in s12 (403 on another candidate's result, card and photo).
+  // 10. Nobody sees another candidate's personal details, photo or answer sheet.
+  // Probed through the public API after every scenario: candidate A's token,
+  // other staff roles and no token at all must all be refused on candidate B's
+  // data; public QR checks show a masked name only.
+  const pair = await q(`select id from registration.applicants order by id limit 2`);
+  if (pair.length === 2) {
+    const [a, b] = [pair[0].id as string, pair[1].id as string];
+    const ta = await candidateToken(a);
+    const mine = [`${U.registration}/applicants/${b}`, `${U.registration}/applicants/${b}/payments`, `${U.allocation}/candidates/${b}/admit-card`,
+      `${U.allocation}/candidates/${b}/admit-card/pdf`, `${U.results}/results/${b}`, `${U.scoring}/candidates/${b}/objections`, `${U.notifications}/candidates/${b}/notifications`,
+      `${U.results}/cards/status/${b}`, `${U.results}/cards/pdf/${b}`];
+    const leaks: string[] = [];
+    for (const url of mine) {
+      const r = await api("GET", url, undefined, ta);
+      if (r.status < 400) leaks.push(`candidate ${a} read ${url.replace(/^https?:\/\/[^/]+/, "")}`);
+      const anon = await api("GET", url);
+      if (anon.status !== 401) leaks.push(`no token got ${anon.status} on ${url.replace(/^https?:\/\/[^/]+/, "")}`);
+    }
+    for (const role of ["hub", "department"] as const) {
+      const t = await staff(role);
+      for (const url of [mine[0], mine[3], mine[4]]) { const r = await api("GET", url, undefined, t); if (r.status < 400) leaks.push(`${role} read ${url.replace(/^https?:\/\/[^/]+/, "")}`); }
+    }
+    const card = await one(`select candidate_id, version from allocation.admit_cards where status = 'READY' limit 1`).catch(() => null);
+    if (card) {
+      const { cardToken } = await import("../src/shared/tokens.js");
+      const pub = (await api("GET", `${U.results}/cards/verify/${cardToken(card.candidate_id, card.version)}`)).body;
+      if (pub?.name && !String(pub.name).includes("*")) leaks.push("public QR check shows an unmasked name");
+    }
+    add("I10 no one sees another candidate's personal details, photo or answer sheet", leaks.length === 0, leaks.length ? leaks.slice(0, 4).join("; ") : `${mine.length} candidate endpoints refused another candidate, other staff roles and no token; QR check masked`);
+  } else add("I10 no one sees another candidate's personal details, photo or answer sheet", true, "fewer than two applicants; nothing to probe");
   return out;
 }

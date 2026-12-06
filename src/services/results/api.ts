@@ -8,7 +8,9 @@ import { SCHEMA } from "./schema.js";
 import { departmentFor, postsFor } from "./announce.js";
 import { config } from "../../shared/config.js";
 import { hmac } from "../../shared/crypto.js";
-import { parseCardToken } from "../../shared/tokens.js";
+import { parseCardToken, cardToken } from "../../shared/tokens.js";
+import { shiftLabel } from "../../shared/schedule.js";
+import { getObject } from "../../shared/s3.js";
 
 await runMigrations(SCHEMA);
 await startClock();
@@ -114,6 +116,26 @@ app.get("/cards/verify/:token", async (req, res) => {
   const c = (await db.execute(sql`select * from results.card_checks where candidate_id = ${t.candidateId} and version = ${t.version}`)).rows[0] as any;
   if (!c) return res.status(404).json({ valid: false, reason: "unknown card" });
   res.json({ valid: c.status === "VALID", status: c.status, reason: c.reason, candidateId: t.candidateId, name: c.masked_name, centreId: c.centre_id, shift: c.shift, seatNo: c.seat_no, version: c.version });
+});
+
+// "Where is my admit card", answered from the same read model, so a candidate
+// still gets their current card (and its PDF, straight from object storage)
+// while the allocation service is down. The web app falls back to these.
+app.get("/cards/status/:candidateId", auth("candidate", "controller"), async (req, res) => {
+  const id = String(req.params.candidateId);
+  if (!sameCandidate(req, id)) throw new HttpError(403, "forbidden");
+  const c = (await db.execute(sql`select * from results.card_checks where candidate_id = ${id} order by version desc limit 1`)).rows[0] as any;
+  if (!c) return res.json({ status: "UNKNOWN", source: "results read model", message: "No admit card has been issued for you yet." });
+  if (c.status !== "VALID") return res.json({ status: "INVALID", version: c.version, reason: c.reason, source: "results read model" });
+  res.json({ status: "READY", version: c.version, seat: { centre_id: c.centre_id, centre_name: c.centre_id, district: "", shift: c.shift, seat_no: c.seat_no, when: shiftLabel(c.shift) },
+    verifyToken: cardToken(id, c.version), source: "results read model" });
+});
+app.get("/cards/pdf/:candidateId", auth("candidate", "controller"), async (req, res) => {
+  const id = String(req.params.candidateId);
+  if (!sameCandidate(req, id)) throw new HttpError(403, "forbidden");
+  const c = (await db.execute(sql`select version from results.card_checks where candidate_id = ${id} and status = 'VALID' order by version desc limit 1`)).rows[0] as any;
+  if (!c) throw new HttpError(404, "no valid admit card");
+  res.type("application/pdf").send(await getObject(`admit-cards/${id}/v${c.version}.pdf`));
 });
 
 // Public check of a selection letter's QR code. Valid only while the selection

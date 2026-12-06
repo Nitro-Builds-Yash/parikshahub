@@ -46,7 +46,7 @@ Every requirement-bearing line of the brief, where it is handled, and what prove
 | 7 | New revision per correction with reason; candidates see history; departments get signed added/removed | I7; S14 |
 | 8 | Card versions by fingerprint; replaced cards INVALID; cards with no seat withdrawn (D27); QR check read model; selections checkable and invalidated (D25) | I8 (multi-valid, stale, seatless, QR disagreement); S3, S5, S14 |
 | 9 | Delivery PK (notification, channel); vendor lookup by ref before resend; fallback once | I9; S13, S19 |
-| 10 | Candidate tokens are scoped to their own id on every candidate endpoint; public checks show a masked name only | S12 (cross-candidate read refused, 403) |
+| 10 | Every per-candidate route is least-privilege (the candidate themself plus only the staff roles that need it) and checks the token's id; public checks show a masked name only | I10 after every scenario: 9 per-candidate endpoints probed with another candidate's token, hub and department tokens, and no token; S12 |
 
 ## Scenarios
 
@@ -64,7 +64,7 @@ All 18 from the brief plus S19 (result-day deadline) and S20 (random action sequ
 | Twice, late, out of order, older or newer shape | Inbox dedupe per consumer, idempotent handlers, order-independent read models, versioned envelopes with upcasters and `minReader` (S17) |
 | Long-running process: revised key → re-score → re-normalise → republish, with an answer for failure | `answer_key.published` (outbox) → `rescore-plan` job (planned from the event, idempotent job id) → `score` jobs (retry, resume what is missing; S11) → publication gate refuses until every sheet is on the final key (409 with blockers) → normalisation version → `results.snapshot_ready` (snapshot + SHA-256 in object storage) → results import (idempotent by revision) → announcement at the minute → notifications and department pushes (idempotent per revision). A failed step leaves the previous published revision in place; nothing partial becomes visible |
 | Files in object storage | Sheet images, admit card PDFs, result snapshots in S3 (RustFS locally, s3rver in the one-process demo) |
-| Read models for card status, results and QR checks: rebuildable, up when services behind them are down | Results: snapshot-based, rebuilt in S18, served with scoring stopped in S12. QR checks: `results.card_checks` from card events, served with allocation stopped and rebuilt in S3. Card status ("where is my card") is answered by the allocation API, which keeps answering while its workers are down (S4, S6) |
+| Read models for card status, results and QR checks: rebuildable, up when services behind them are down | Results: snapshot-based, rebuilt in S18, served with scoring stopped in S12. QR checks: `results.card_checks` from card events, served with allocation stopped and rebuilt in S3. Card status ("where is my card") and the PDF are also served from that read model (`/results/cards/status`, `/results/cards/pdf`); the web app falls back to them when the allocation service is down (S3 checks both with allocation stopped) |
 | Answer keys and normalisation are versioned data | `scoring.keys` (version, stage, reason), `scoring.norm_runs` (parameters, fault flags) |
 | Time can be told | Shared virtual clock (`clock:offset_ms`), `POST /api/simulators/control/clock`; used by S12, S14 |
 | Every request, job and event traceable from one id | `x-trace-id` on every response; carried in job data and event envelopes; on every log line |

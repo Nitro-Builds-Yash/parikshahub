@@ -128,7 +128,7 @@ async function computeProgress() {
 
 // Scenario 6: thousands ask "where is my card" during generation. One indexed
 // read + a 5-second cached progress figure; no heavy work on this path.
-app.get("/candidates/:id/admit-card", auth(), async (req, res) => {
+app.get("/candidates/:id/admit-card", auth("candidate", "controller"), async (req, res) => {
   const id = String(req.params.id);
   if (!sameCandidate(req, id)) throw new HttpError(403, "forbidden");
   const row = (await db.execute(sql`select ac.version, ac.status, ac.ready_at, exists (select 1 from allocation.runs r join allocation.assignments a on a.run_id = r.id
@@ -144,7 +144,7 @@ app.get("/candidates/:id/admit-card", auth(), async (req, res) => {
   res.json({ status: card ? "GENERATING" : "QUEUED", progress: await cardProgress(), message: "Your admit card is being generated. Please check back shortly." });
 });
 
-app.get("/candidates/:id/admit-card/pdf", auth(), async (req, res) => {
+app.get("/candidates/:id/admit-card/pdf", auth("candidate", "controller"), async (req, res) => {
   const id = String(req.params.id);
   if (!sameCandidate(req, id)) throw new HttpError(403, "forbidden");
   const card = (await db.execute(sql`select object_key from allocation.admit_cards where candidate_id = ${id} and status = 'READY' order by version desc limit 1`)).rows[0] as any;

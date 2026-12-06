@@ -47,7 +47,7 @@ app.post("/centres/:centreId/attendance", auth("hub", "controller"), async (req,
   res.json(await recordAttendance(String(req.params.centreId), b.shift, b.seq, b.records));
 });
 
-app.get("/candidates/:id/objections", auth(), async (req, res) => {
+app.get("/candidates/:id/objections", auth("candidate", "controller", "expert"), async (req, res) => {
   const id = String(req.params.id);
   const p = principal(req);
   if (p.role === "candidate" && p.sub !== id) throw new HttpError(403, "forbidden");

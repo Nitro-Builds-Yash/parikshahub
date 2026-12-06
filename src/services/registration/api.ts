@@ -72,7 +72,7 @@ app.post("/auth/staff", (req, res) => {
   res.json({ token: signToken({ sub: username, role: u.role }) });
 });
 
-app.get("/applicants/:id", auth(), async (req, res) => {
+app.get("/applicants/:id", auth("candidate", "controller", "finance"), async (req, res) => {
   const id = String(req.params.id);
   if (!sameCandidate(req, id)) throw new HttpError(403, "forbidden");
   const { rows } = await db.execute(sql`select id, name, dob, district_prefs, needs_ground_floor, needs_scribe, fee_status, photo_version, applied_at
@@ -101,7 +101,7 @@ app.post("/applicants/:id/objections", auth("candidate"), async (req, res) => {
   res.status(r.status === "PAID" ? 200 : 202).json({ ...r, feePaise: OBJECTION_FEE_PAISE });
 });
 
-app.get("/applicants/:id/payments", auth(), async (req, res) => {
+app.get("/applicants/:id/payments", auth("candidate", "controller", "finance"), async (req, res) => {
   const id = String(req.params.id);
   if (!sameCandidate(req, id)) throw new HttpError(403, "forbidden");
   const { rows } = await db.execute(sql`select o.purpose, o.amount_paise, o.status, o.created_at, r.status as refund_status, r.reason as refund_reason
