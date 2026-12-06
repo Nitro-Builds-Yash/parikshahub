@@ -11,7 +11,7 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
   const [log, setLog] = useState<string[]>([]);
   const [size, setSize] = useState(300);
   const [busy, setBusy] = useState("");
-  const [tab, setTab] = useState<"pipeline" | "review" | "faults">("pipeline");
+  const [tab, setTab] = useState<"pipeline" | "review" | "faults" | "scenarios">("pipeline");
   const t = s.token;
 
   const load = useCallback(async () => {
@@ -116,7 +116,7 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
           ))}
         </div>
         <div className="tabs" role="tablist">
-          {(["pipeline", "review", "faults"] as const).map((k) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{k === "pipeline" ? "Pipeline" : k === "review" ? "Review queue" : "Fault switches"}</button>)}
+          {(["pipeline", "review", "faults", "scenarios"] as const).map((k) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{({ pipeline: "Pipeline", review: "Review queue", faults: "Fault switches", scenarios: "Run scenarios" } as const)[k]}</button>)}
         </div>
       </div></section>
       <div className="sheet">
@@ -152,6 +152,7 @@ export function Staff({ s }: { s: NonNullable<Session> }) {
       )}
       {tab === "review" && <Review t={t} onDone={load} />}
       {tab === "faults" && <Faults t={t} act={act} />}
+      {tab === "scenarios" && <Scenarios t={t} />}
       </div>
     </>
   );
@@ -228,5 +229,50 @@ function Faults({ t, act }: { t: string; act: (l: string, f: () => Promise<any>)
           <button className="btn ghost" onClick={() => act("Clock reset", () => sim("/control/clock", { now: null }))}>Reset clock</button></div>
       </div>
     </>
+  );
+}
+
+// Run any scenario end to end against this live system, on demand: it resets
+// the data, injects the faults, then checks every invariant. The demo world is
+// rebuilt afterwards.
+function Scenarios({ t }: { t: string }) {
+  const [cat, setCat] = useState<{ id: string; title: string }[]>([]);
+  const [cur, setCur] = useState<any>(null);
+  const [id, setId] = useState("s07");
+  const [seed, setSeed] = useState(42);
+  const [n, setN] = useState(300);
+  const [err, setErr] = useState("");
+  const get = async () => {
+    const r = await fetch("/control/scenarios", { headers: { authorization: `Bearer ${t}` } });
+    if (r.ok) { const b = await r.json(); setCat(b.catalogue); setCur(b.current); }
+  };
+  useEffect(() => { get(); const i = setInterval(get, 1500); return () => clearInterval(i); }, []);
+  const start = async () => {
+    setErr("");
+    const r = await fetch("/control/scenarios", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${t}` }, body: JSON.stringify({ ids: [id], seed, n }) });
+    if (!r.ok) setErr((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
+    get();
+  };
+  const last = cur?.lines?.filter((l: string) => /^(PASS|FAIL) /.test(l.trim())) ?? [];
+  return (
+    <section className="field">
+      <div className="cap">Run a scenario against this system</div>
+      <p>Runs end to end through the same runner as CI: resets the data, injects the scenario's faults, waits for the system to settle, then checks every invariant. Same seed, same run. The demo data comes back when it finishes (about a minute).</p>
+      <div className="row" style={{ alignItems: "flex-end" }}>
+        <label className="in" style={{ minWidth: 320 }}><span>Scenario</span>
+          <select value={id} onChange={(e) => setId(e.target.value)}>{cat.map((c) => <option key={c.id} value={c.id}>{c.id.toUpperCase()}: {c.title.slice(0, 80)}</option>)}</select></label>
+        <label className="in" style={{ width: 110 }}><span>Seed</span><input type="number" value={seed} onChange={(e) => setSeed(Number(e.target.value))} /></label>
+        <label className="in" style={{ width: 130 }}><span>Candidates</span><input type="number" min={100} max={1500} value={n} onChange={(e) => setN(Number(e.target.value))} /></label>
+        <button className="btn" disabled={cur?.running} onClick={start}>{cur?.running ? "Running…" : "Run it"}</button>
+      </div>
+      {err && <p className="err" role="alert">{err}</p>}
+      {cur && (
+        <>
+          <p style={{ marginTop: 12 }}><b>{cur.running ? "Running" : cur.failed ? "Failed" : "Passed"}</b>: {cur.ids.join(", ")} (seed {cur.seed}, {cur.n} candidates), started {new Date(cur.startedAt).toLocaleTimeString("en-IN")}{cur.finishedAt ? `, finished ${new Date(cur.finishedAt).toLocaleTimeString("en-IN")}` : ""}</p>
+          {last.map((l: string, i: number) => <p key={i} className={l.trim().startsWith("PASS") ? "tag ok" : "tag bad"} style={{ display: "block", whiteSpace: "normal" }}>{l.trim()}</p>)}
+          <pre className="log" style={{ maxHeight: 360, overflow: "auto" }}>{cur.lines.join("\n")}</pre>
+        </>
+      )}
+    </section>
   );
 }

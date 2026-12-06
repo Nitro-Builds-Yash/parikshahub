@@ -139,7 +139,7 @@ function AdmitCard({ s, d, name }: { s: NonNullable<Session>; d: Data; name?: st
         <dl className="facts">
           <dt>Candidate</dt><dd>{name}</dd>
           <dt>Centre</dt><dd>{seat.centre_name} ({seat.centre_id}), district {seat.district}</dd>
-          <dt>Shift</dt><dd>{seat.shift}</dd>
+          <dt>Shift</dt><dd>{seat.when ?? seat.shift}</dd>
           <dt>Seat</dt><dd><Digits text={String(seat.seat_no ?? "")} size="md" label={`Seat ${seat.seat_no}`} />{seat.ground_floor ? <span className="note"> ground floor</span> : null}</dd>
         </dl>
         {d.card.version > 1 && <p className="note" style={{ marginTop: 8 }}>This replaces your earlier card. Older versions now show as not valid at the gate.</p>}

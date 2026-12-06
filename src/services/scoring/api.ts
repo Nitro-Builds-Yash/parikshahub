@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import { createApp, listen, HttpError } from "../../shared/http.js";
 import { db, runMigrations } from "../../shared/db.js";
 import { auth, principal } from "../../shared/auth.js";
-import { startClock } from "../../shared/clock.js";
+import { startClock, now } from "../../shared/clock.js";
 import { ensureBucket } from "../../shared/s3.js";
 import { enqueue } from "../../shared/queue.js";
 import { SCHEMA } from "./schema.js";
@@ -107,7 +107,10 @@ app.get("/admin/candidates/:id/lineage", auth("controller"), async (req, res) =>
   const { rows } = await db.execute(sql`select s.serial, s.sha256, s.object_key, k.shift, k.version as key_version, k.stage, m.raw_q / 4.0 as raw, m.detail
     from scoring.sheets s join scoring.marks m on m.serial = s.serial join scoring.keys k on k.id = m.key_id where s.candidate_id = ${String(req.params.id)} order by k.version`);
   const out = (rows as any[]).map((r, i, a) => ({ ...r, changedFromPrevious: i ? explainChange(a[i - 1].detail, r.detail) : [] }));
-  res.json(out);
+  // Invariant 6: nobody, staff included, sees marks before the announced minute.
+  // Before then the trace shows sheet, image and key versions only.
+  const live = Number(((await db.execute(sql`select count(*)::int n from scoring.publications where publish_at <= ${now()}`)).rows[0] as any).n) > 0;
+  res.json(live ? out : out.map(({ raw, detail, changedFromPrevious, ...trace }) => ({ ...trace, marks: "hidden until the announced minute" })));
 });
 
 listen(app, "scoring");

@@ -10,6 +10,7 @@ import { enqueue, PRIORITY } from "../../shared/queue.js";
 import { rng, DISTRICTS } from "../../shared/seed.js";
 import { SCHEMA } from "./schema.js";
 import { parseCardToken, cardToken } from "./cards.js";
+import { shiftLabel } from "../../shared/schedule.js";
 import { activeRun } from "./runs.js";
 
 await runMigrations(SCHEMA);
@@ -138,7 +139,7 @@ app.get("/candidates/:id/admit-card", auth(), async (req, res) => {
   if (card?.status === "READY") {
     const seat = (await db.execute(sql`select s.centre_id, ce.name as centre_name, ce.district, s.shift, s.seat_no, s.ground_floor from allocation.runs r
       join allocation.assignments a on a.run_id = r.id and a.candidate_id = ${id} join allocation.seats s on s.id = a.seat_id join allocation.centres ce on ce.id = s.centre_id where r.status = 'ACTIVE'`)).rows[0];
-    return res.json({ status: "READY", version: card.version, readyAt: card.ready_at, seat, download: `/candidates/${id}/admit-card/pdf`, verifyToken: cardToken(id, card.version) });
+    return res.json({ status: "READY", version: card.version, readyAt: card.ready_at, seat: seat && { ...seat, when: shiftLabel((seat as any).shift) }, download: `/candidates/${id}/admit-card/pdf`, verifyToken: cardToken(id, card.version) });
   }
   res.json({ status: card ? "GENERATING" : "QUEUED", progress: await cardProgress(), message: "Your admit card is being generated. Please check back shortly." });
 });

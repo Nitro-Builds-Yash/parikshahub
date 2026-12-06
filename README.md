@@ -55,7 +55,9 @@ docker compose run --rm tests npm run test:live                          # scena
 docker compose run --rm tests npm run load -- --n 3000 --duration 15     # result-lookup load test
 ```
 
-Scenarios are seeded and repeatable. Each starts from a clean slate, injects its faults (gateway timeouts and duplicate callbacks, broken uploads, duplicate batches, corrupt images, killed workers), then checks invariants I1–I8 against the databases.
+Scenarios are seeded and repeatable. Each starts from a clean slate, injects its faults (gateway timeouts and duplicate callbacks, broken uploads, duplicate batches, corrupt images, killed workers), then checks invariants I1–I9 against the databases (I10, privacy, is checked through the API in S12).
+
+**On demand against the live system:** sign in as `controller`, open **Run scenarios** in the control room, pick a scenario, seed and size, and run it. It uses the same runner (`scenarios/run.ts`) as the CLI and CI, against the running services, and shows the log and every invariant check; the demo data is rebuilt when it finishes. The same is available as `POST /control/scenarios` (controller token). On the free live backend everything runs in one process, so scenarios that kill a worker run without the kill there; the kills are real under `docker compose` and in CI.
 
 The same runs on every push in GitHub Actions (`.github/workflows/ci.yml`), from a fresh clone.
 

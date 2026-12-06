@@ -3,6 +3,7 @@ import path from "node:path";
 import { config } from "../shared/config.js";
 import { log } from "../shared/logger.js";
 import { newTraceId } from "../shared/trace.js";
+import { auth } from "../shared/auth.js";
 
 // Edge server: serves the React build and routes /api/<service>/... to the
 // right service, so the whole platform is reachable through one public port.
@@ -48,6 +49,40 @@ app.get("/demo-status", async (_req, res) => {
   res.json(v ? (v === "building" ? { ready: false, message: "Demo data is being built (1-2 minutes after a cold start)" } : JSON.parse(v)) : { ready: false });
 });
 const dist = path.resolve("web/dist");
+// Scenarios on demand against the live system (the brief: "runnable against the
+// live system on demand"). Controller only. One run at a time; it resets the
+// data, so the demo world is rebuilt when it finishes.
+type Run = { id: number; ids: string[]; seed: number; n: number; running: boolean; lines: string[]; failed?: number; startedAt: string; finishedAt?: string };
+let current: Run | null = null;
+app.get("/control/scenarios", auth("controller"), async (_req, res) => {
+  const { catalogue } = await import("../../scenarios/run.js");
+  res.json({ catalogue: catalogue(), current: current && { ...current, lines: current.lines.slice(-400) } });
+});
+app.post("/control/scenarios", auth("controller"), express.json(), async (req, res) => {
+  if (current?.running) return res.status(409).json({ error: `scenario run ${current.id} is still running` });
+  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : [req.body?.id]).map(String).filter((x: string) => /^s\d{2}$/.test(x));
+  if (!ids.length) return res.status(400).json({ error: "give a scenario id such as s07" });
+  const seed = Number(req.body?.seed ?? 42) | 0;
+  const n = Math.max(100, Math.min(Number(req.body?.n ?? 300) | 0, Number(process.env.SCENARIO_MAX_N ?? 1500)));
+  current = { id: Date.now(), ids, seed, n, running: true, lines: [], startedAt: new Date().toISOString() };
+  const run = current;
+  res.status(202).json({ runId: run.id, ids, seed, n });
+  const { redis } = await import("../shared/redis.js");
+  await redis().set("demo:status", JSON.stringify({ ready: false, message: `Scenario ${ids.join(", ")} is running against this system; the demo data comes back when it finishes` }));
+  try {
+    const { runScenarios } = await import("../../scenarios/run.js");
+    const r = await runScenarios(ids, seed, n, (line) => { run.lines.push(line); if (run.lines.length > 2000) run.lines.splice(0, 500); });
+    run.failed = r.failed;
+  } catch (e: any) {
+    run.failed = 1; run.lines.push(`runner error: ${e.message}`);
+  } finally {
+    run.running = false; run.finishedAt = new Date().toISOString();
+    log.info({ ids, seed, n, failed: run.failed }, "on-demand scenario run finished");
+    const { bootstrapDemo } = await import("../demo.js");
+    bootstrapDemo().catch((e) => log.error({ err: e }, "demo rebuild after scenario failed"));
+  }
+});
+
 app.use(express.static(dist));
 app.get(/.*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
 app.listen(config.port, () => log.info({ port: config.port }, "web listening"));

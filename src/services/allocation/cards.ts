@@ -9,6 +9,7 @@ import { config } from "../../shared/config.js";
 import { SCHEMA } from "./schema.js";
 
 import { cardToken, parseCardToken, maskName } from "../../shared/tokens.js";
+import { shiftLabel } from "../../shared/schedule.js";
 export { cardToken, parseCardToken };
 
 async function renderPdf(c: any, version: number): Promise<Buffer> {
@@ -32,7 +33,7 @@ async function renderPdf(c: any, version: number): Promise<Buffer> {
   doc.fontSize(11).text(`Roll / Application no: ${c.id}`, 50, 130);
   doc.text(`Name: ${c.name}`).text(`Date of birth: ${String(c.dob).slice(0, 10)}`);
   doc.text(`Centre: ${c.centre_name} (${c.centre_id}), district ${c.district}`);
-  doc.text(`Shift: ${c.shift}   Seat: ${c.seat_no}${c.ground_floor ? " (ground floor)" : ""}`);
+  doc.text(`${shiftLabel(c.shift)}   Seat: ${c.seat_no}${c.ground_floor ? " (ground floor)" : ""}`);
   if (c.needs_scribe) doc.text("Scribe: approved");
   doc.moveDown().fontSize(9).text("Scan the QR code to check this card is current. Older versions show as invalid.");
   doc.end();

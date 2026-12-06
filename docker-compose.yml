@@ -24,7 +24,7 @@ x-node: &node
     RESULTS_URL: http://results-api:3000
     NOTIFICATIONS_URL: http://notifications-api:3000
     DEPT_SECRET: ${DEPT_SECRET:-dev-dept-secret}
-    DEPARTMENTS: "8" # demo scale; the board has ~40
+    DEPARTMENTS: "40" # the board has around 40
     SIMULATORS_URL: http://simulators:4000
     PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080/api/allocation}
     CHAOS_ENABLED: "1"
